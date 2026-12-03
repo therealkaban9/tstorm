@@ -41,7 +41,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: make bench
+      - run: make bench BENCH_TAGS=integration
       - uses: actions/upload-artifact@v4.6.2
         if: always()
         with:

@@ -4,6 +4,7 @@ BIN ?= ./bin/tstorm
 ARTIFACTS ?= ./bin/test-results
 BENCH ?= .
 BENCH_COUNT ?= 5
+BENCH_TAGS ?=
 FUZZ_TIME ?= 5s
 GOLANGCI_LINT_VERSION := v2.5.0
 GOVULNCHECK_VERSION := v1.1.4
@@ -67,7 +68,7 @@ fuzz:
 
 bench:
 	mkdir -p $(ARTIFACTS)
-	$(GO) test -run='^$$' -bench='$(BENCH)' -benchmem -count=$(BENCH_COUNT) ./... > $(ARTIFACTS)/bench.txt
+	$(GO) test $(if $(BENCH_TAGS),-tags=$(BENCH_TAGS)) -run='^$$' -bench='$(BENCH)' -benchmem -count=$(BENCH_COUNT) ./... > $(ARTIFACTS)/bench.txt
 	cat $(ARTIFACTS)/bench.txt
 
 bench-compare:
@@ -77,7 +78,7 @@ bench-compare:
 profile-cpu profile-heap:
 	@test -n "$(PKG)" || { echo 'Set PKG to a single benchmark package'; exit 2; }
 	mkdir -p $(ARTIFACTS)
-	$(GO) test -run='^$$' -bench='$(BENCH)' -o $(ARTIFACTS)/profile.test -outputdir=$(ARTIFACTS) $(if $(filter profile-cpu,$@),-cpuprofile=cpu.pprof,-memprofile=heap.pprof) $(PKG)
+	$(GO) test $(if $(BENCH_TAGS),-tags=$(BENCH_TAGS)) -run='^$$' -bench='$(BENCH)' -o $(ARTIFACTS)/profile.test -outputdir=$(ARTIFACTS) $(if $(filter profile-cpu,$@),-cpuprofile=cpu.pprof,-memprofile=heap.pprof) $(PKG)
 
 .PHONY: schema
 schema:
