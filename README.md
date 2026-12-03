@@ -38,3 +38,16 @@ go build -o ./bin/tstorm ./cmd/tstorm
 `config render` скрывает разрешённые токены и query-параметры endpoint.
 YAML anchors поддерживаются в пределах лимитов загрузчика; merge keys запрещены.
 `make schema` обновляет [JSON Schema](schemas/config.v1.schema.json).
+
+## Первый локальный прогон
+
+```sh
+./bin/tstorm list profiles
+./bin/tstorm run logs --config configs/examples/logs.yaml --duration 1s --rate 1000
+```
+
+Пример использует `discard`. Чтобы получить NDJSON в stdout, замените тип
+экспортёра в YAML на `stdout`. Для записи в файл задайте `type: file` и `path`.
+Локальная команда поддерживает один open-loop pipeline с JSON-стилем и одним
+локальным экспортёром. Итоговый JSON-отчёт пишется в stderr. Параметр
+`--dry-run` выводит проверенный сценарий без открытия экспортёра.

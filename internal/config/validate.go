@@ -89,6 +89,15 @@ func validateLimits(limits Limits) error {
 
 var byteSize = regexp.MustCompile("^([0-9]+)(B|KiB|MiB|GiB|TiB)?$")
 
+// ByteSize reads the same positive byte-size syntax used by scenario limits.
+func ByteSize(value string) (int64, error) {
+	bytes, ok := parseBytes(value)
+	if !ok {
+		return 0, fmt.Errorf("invalid byte size")
+	}
+	return bytes, nil
+}
+
 func parseBytes(value string) (int64, bool) {
 	parts := byteSize.FindStringSubmatch(value)
 	if parts == nil {

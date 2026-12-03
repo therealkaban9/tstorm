@@ -9,12 +9,14 @@ import (
 
 // Record contains the logical fields shared by the basic log formatters.
 type Record struct {
-	Timestamp time.Time
-	Level     string
-	Service   string
-	Message   string
-	TraceID   string
-	SpanID    string
+	Timestamp   time.Time
+	Level       string
+	Service     string
+	Message     string
+	TraceID     string
+	SpanID      string
+	Sequence    uint64
+	HasSequence bool
 }
 
 // Formatter appends one complete log body to a worker-owned buffer.
@@ -41,6 +43,10 @@ func (JSON) Format(dst []byte, r Record) ([]byte, error) {
 	if r.SpanID != "" {
 		dst = append(dst, `,"span_id":`...)
 		dst = appendJSONString(dst, r.SpanID)
+	}
+	if r.HasSequence {
+		dst = append(dst, `,"sequence":`...)
+		dst = strconv.AppendUint(dst, r.Sequence, 10)
 	}
 	return append(dst, '}'), nil
 }
