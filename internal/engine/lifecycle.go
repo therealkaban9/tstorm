@@ -87,5 +87,8 @@ func (q *Queue[T]) discard() (items int, bytes int64) {
 	for q.count > 0 {
 		q.remove()
 	}
+	if q.budget != nil {
+		q.budget.adjust(-bytes)
+	}
 	return items, bytes
 }

@@ -11,6 +11,7 @@ var (
 	ErrQueueClosed = errors.New("queue closed")
 	ErrQueueFull   = errors.New("queue full")
 	ErrQueueWeight = errors.New("entry weight must be positive and fit the queue")
+	ErrQueueBudget = errors.New("shared queue byte budget exhausted")
 )
 
 type QueuePolicy string
@@ -44,6 +45,7 @@ type Queue[T any] struct {
 	ring    []queueEntry[T]
 	policy  QueuePolicy
 	limit   int64
+	budget  *byteBudget
 	head    int
 	count   int
 	bytes   int64
@@ -84,6 +86,7 @@ func (q *Queue[T]) Push(ctx context.Context, value T, weight int64) (Admission, 
 		return Admission{}, ErrQueueClosed
 	}
 	var result Admission
+	var evict int
 	if !q.fits(weight) {
 		switch q.policy {
 		case Block:
@@ -101,15 +104,22 @@ func (q *Queue[T]) Push(ctx context.Context, value T, weight int64) (Admission, 
 		case DropNewest:
 			return Admission{Dropped: 1, DroppedBytes: weight}, nil
 		case DropOldest:
-			for !q.fits(weight) {
-				entry := q.remove()
-				result.Dropped++
+			for q.count-evict >= len(q.ring) || weight > q.limit-q.bytes+result.DroppedBytes {
+				entry := q.ring[(q.head+evict)%len(q.ring)]
+				evict++
 				result.DroppedBytes += entry.weight
 			}
 		case Fail:
 			return Admission{}, ErrQueueFull
 		}
 	}
+	if q.budget != nil && !q.budget.adjust(weight-result.DroppedBytes) {
+		return Admission{}, ErrQueueBudget
+	}
+	for range evict {
+		q.remove()
+	}
+	result.Dropped = evict
 	index := (q.head + q.count) % len(q.ring)
 	q.ring[index] = queueEntry[T]{value: value, weight: weight}
 	q.count++
@@ -138,6 +148,9 @@ func (q *Queue[T]) Pop(ctx context.Context) (value T, ok bool, err error) {
 		return value, false, nil
 	}
 	entry := q.remove()
+	if q.budget != nil {
+		q.budget.adjust(-entry.weight)
+	}
 	if q.policy == Block {
 		// Different item sizes may fit, so let all waiting writers recheck.
 		q.writers.Broadcast()
