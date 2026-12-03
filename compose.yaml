@@ -1,0 +1,46 @@
+name: tstorm-sandbox
+services:
+  tstorm-scrape:
+    profiles: [prometheus]
+    build: .
+    command:
+      - serve
+      - prometheus
+      - --config
+      - /etc/tstorm/scrape.yaml
+      - --listen
+      - 0.0.0.0:9091
+      - --refresh
+      - 250ms
+    ports:
+      - "127.0.0.1:${TSTORM_SCRAPE_PORT:-9091}:9091"
+    volumes:
+      - ./configs/examples/scrape.yaml:/etc/tstorm/scrape.yaml:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.0
+    mem_limit: 128m
+    networks: [scrape]
+
+  prometheus:
+    profiles: [prometheus]
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=1h
+    ports:
+      - "127.0.0.1:${TSTORM_PROMETHEUS_PORT:-9092}:9090"
+    volumes:
+      - ./deployments/sandbox/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    cpus: 1.0
+    mem_limit: 256m
+    networks: [scrape]
+
+networks:
+  scrape:
+
+volumes:
+  prometheus-data:

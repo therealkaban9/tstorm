@@ -67,3 +67,17 @@ curl -fsS http://127.0.0.1:9091/metrics
 обновляются по профилю нагрузки с интервалом `--refresh` независимо от частоты
 scrape. Формат Prometheus Text 0.0.4 или OpenMetrics 1.0 выбирается заголовком
 `Accept`.
+
+Reference sandbox требует Docker Engine и Docker Compose. Prometheus принимает
+метрики на двух scrape jobs и доступен на `127.0.0.1:9092`. tstorm отдаёт
+синтетический scrape на `127.0.0.1:9091`.
+
+```sh
+make sandbox-prometheus-up
+make test-prometheus
+make sandbox-prometheus-down
+```
+
+Проверка ждёт сохранённых серий в Prometheus и читает их через PromQL. При
+других портах задайте `TSTORM_SCRAPE_PORT`, `TSTORM_PROMETHEUS_PORT` и
+`TSTORM_PROMETHEUS_URL` для тестового запроса.

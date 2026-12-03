@@ -83,3 +83,23 @@ profile-cpu profile-heap:
 .PHONY: schema
 schema:
 	$(GO) run ./internal/config/schemagen > schemas/config.v1.schema.json
+
+DOCKER ?= docker
+TSTORM_PROMETHEUS_URL ?= http://127.0.0.1:9092
+
+.PHONY: docker-build sandbox-prometheus-up sandbox-prometheus-down sandbox-prometheus-status test-prometheus
+
+docker-build:
+	$(DOCKER) build -t tstorm:dev .
+
+sandbox-prometheus-up:
+	$(DOCKER) compose --profile prometheus up -d --build
+
+sandbox-prometheus-down:
+	$(DOCKER) compose --profile prometheus down
+
+sandbox-prometheus-status:
+	$(DOCKER) compose --profile prometheus ps
+
+test-prometheus:
+	TSTORM_PROMETHEUS_URL="$(TSTORM_PROMETHEUS_URL)" $(GO) test -tags=e2e -count=1 -run=TestPrometheusStoresBothScrapeFormats ./internal/sandboxtest
