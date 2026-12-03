@@ -45,7 +45,8 @@ func Run(ctx context.Context, args []string, out, stderr io.Writer, build BuildI
 	})
 
 	if err := root.ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(stderr, err)
+		// The command's failure still determines its exit code if stderr is unavailable.
+		_, _ = fmt.Fprintln(stderr, err)
 		if errors.Is(err, context.Canceled) {
 			return exitInterrupt
 		}

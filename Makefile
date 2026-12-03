@@ -1,0 +1,80 @@
+GO ?= go
+GOFMT ?= gofmt
+BIN ?= ./bin/tstorm
+ARTIFACTS ?= ./bin/test-results
+BENCH ?= .
+BENCH_COUNT ?= 5
+FUZZ_TIME ?= 5s
+GOLANGCI_LINT_VERSION := v2.5.0
+GOVULNCHECK_VERSION := v1.1.4
+BENCHSTAT_VERSION := v0.0.0-20230113213139-801c7ef9e5c5
+
+.PHONY: build install fmt fmt-check lint vet vuln check test test-race test-cover \
+	test-integration test-e2e test-all fuzz bench bench-compare profile-cpu profile-heap
+
+build:
+	$(GO) build -o $(BIN) ./cmd/tstorm
+
+install:
+	$(GO) install ./cmd/tstorm
+
+fmt:
+	$(GOFMT) -w cmd
+	@if test -d internal; then $(GOFMT) -w internal; fi
+
+fmt-check:
+	@files=$$($(GOFMT) -l cmd); \
+	if test -d internal; then files="$$files$$($(GOFMT) -l internal)"; fi; \
+	if test -n "$$files"; then printf '%s\n' "$$files"; exit 1; fi
+
+lint:
+	$(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run ./...
+
+vet:
+	$(GO) vet ./...
+
+vuln:
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+check: fmt-check vet lint vuln test
+
+test:
+	$(GO) test ./...
+
+test-race:
+	$(GO) test -race ./...
+
+test-cover:
+	mkdir -p $(ARTIFACTS)
+	$(GO) test -coverprofile=$(ARTIFACTS)/coverage.out ./...
+
+test-integration:
+	$(GO) test -tags=integration ./...
+
+test-e2e:
+	$(GO) test -tags=e2e ./...
+
+test-all: test test-race test-cover test-integration test-e2e
+
+fuzz:
+	@set -e; packages=$$($(GO) list ./...); \
+	for pkg in $$packages; do \
+		targets=$$($(GO) test -list '^Fuzz' "$$pkg"); \
+		for target in $$(printf '%s\n' "$$targets" | awk '/^Fuzz[[:alnum:]_]+$$/'); do \
+			$(GO) test -run='^$$' -fuzz="^$$target$$" -fuzztime=$(FUZZ_TIME) "$$pkg"; \
+		done; \
+	done
+
+bench:
+	mkdir -p $(ARTIFACTS)
+	$(GO) test -run='^$$' -bench='$(BENCH)' -benchmem -count=$(BENCH_COUNT) ./... > $(ARTIFACTS)/bench.txt
+	cat $(ARTIFACTS)/bench.txt
+
+bench-compare:
+	@test -n "$(BASELINE)" && test -f "$(BASELINE)" || { echo 'Set BASELINE to a saved benchmark report'; exit 2; }
+	$(GO) run golang.org/x/perf/cmd/benchstat@$(BENCHSTAT_VERSION) "$(BASELINE)" $(ARTIFACTS)/bench.txt
+
+profile-cpu profile-heap:
+	@test -n "$(PKG)" || { echo 'Set PKG to a single benchmark package'; exit 2; }
+	mkdir -p $(ARTIFACTS)
+	$(GO) test -run='^$$' -bench='$(BENCH)' -o $(ARTIFACTS)/profile.test -outputdir=$(ARTIFACTS) $(if $(filter profile-cpu,$@),-cpuprofile=cpu.pprof,-memprofile=heap.pprof) $(PKG)

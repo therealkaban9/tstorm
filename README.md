@@ -12,5 +12,13 @@ Go-генератор синтетических метрик, логов и т�
 
 ```sh
 go build -o ./bin/tstorm ./cmd/tstorm
-./bin/tstorm
+./bin/tstorm --help
+./bin/tstorm version
 ```
+
+Для разработки используйте `make check`, `make test-race` и `make test-cover`.
+`make fuzz` запускает обнаруженные fuzz-тесты. `make bench` сохраняет результат в
+`bin/test-results/bench.txt`. Сравнение запускается через
+`make bench-compare BASELINE=<путь-к-базовому-замеру>`. Для профиля укажите пакет и
+фильтр бенчмарка, например `make profile-cpu PKG=./internal/<пакет> BENCH=<имя>`.
+`make test-integration` и `make test-e2e` используют отдельные build tags.
