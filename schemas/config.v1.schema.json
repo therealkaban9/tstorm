@@ -768,6 +768,17 @@
         "max_backoff": {
           "description": "Go duration, e.g. 10ms or 5m",
           "type": "string"
+        },
+        "retry_unknown": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
         }
       },
       "type": "object"

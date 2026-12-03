@@ -199,6 +199,7 @@ type Retry struct {
 	InitialBackoff time.Duration `yaml:"initial_backoff,omitempty" json:"initial_backoff,omitempty"`
 	MaxBackoff     time.Duration `yaml:"max_backoff,omitempty" json:"max_backoff,omitempty"`
 	Jitter         float64       `yaml:"jitter" json:"jitter,omitempty"`
+	RetryUnknown   bool          `yaml:"retry_unknown,omitempty" json:"retry_unknown,omitempty"`
 }
 type Observability struct {
 	Metrics Server  `yaml:"metrics,omitempty" json:"metrics,omitempty"`
