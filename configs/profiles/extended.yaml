@@ -1,0 +1,11 @@
+# Merge the profiles mapping into a tstorm/v1 Scenario.
+profiles:
+  daily: {type: sine, baseline: 100, amplitude: 40, period: 24h}
+  noise: {type: random, min: 50, max: 120, interval: 1s, distribution: uniform}
+  soak: {type: soak, rate: 100, warmup: 15s, steady: 1m, cooldown: 15s}
+  staged:
+    type: composite
+    repeat: 2
+    stages:
+      - {profile: noise, duration: 30s}
+      - {profile: soak, duration: 90s}

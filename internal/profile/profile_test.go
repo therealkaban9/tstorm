@@ -15,7 +15,7 @@ func TestBasicProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(r.Names(), []string{"constant", "ramp", "spike", "staircase"}) {
+	if !slices.Equal(r.Names(), []string{"composite", "constant", "ramp", "random", "sine", "soak", "spike", "staircase"}) {
 		t.Fatalf("profile names = %v", r.Names())
 	}
 	tests := []struct {

@@ -18,7 +18,7 @@ func TestRun(t *testing.T) {
 		{name: "help flag", args: []string{"--help"}, wantOut: "Generate synthetic observability data"},
 		{name: "version flag", args: []string{"--version"}, wantOut: "tstorm v0.1.0\n"},
 		{name: "version command", args: []string{"version"}, wantOut: "tstorm v0.1.0 (commit abc123)\n"},
-		{name: "profiles", args: []string{"list", "profiles"}, wantOut: "constant\nramp\nspike\nstaircase\n"},
+		{name: "profiles", args: []string{"list", "profiles"}, wantOut: "composite\nconstant\nramp\nrandom\nsine\nsoak\nspike\nstaircase\n"},
 		{name: "completion", args: []string{"completion", "bash"}, wantOut: "bash completion"},
 		{name: "unknown command", args: []string{"bogus"}, exit: 1, wantStderr: "unknown command"},
 		{name: "unknown flag", args: []string{"--bogus"}, exit: 1, wantStderr: "unknown flag"},

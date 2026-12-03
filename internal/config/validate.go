@@ -50,7 +50,7 @@ func Validate(cfg Scenario) error {
 	if err := validateRetry(cfg.Transport.Retry); err != nil {
 		return err
 	}
-	if err := validateProfiles(cfg.Profiles); err != nil {
+	if err := validateProfiles(cfg); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Generators)) {
@@ -113,40 +113,19 @@ func validateRetry(retry Retry) error {
 func probability(value float64) bool { return value >= 0 && value <= 1 }
 func nonnegative(value float64) bool { return value >= 0 && !math.IsInf(value, 0) }
 
-func validateProfiles(profiles map[string]Profile) error {
-	names := slices.Sorted(maps.Keys(profiles))
-	for _, name := range names {
-		if err := validateProfile("profiles."+name, profiles[name]); err != nil {
+func validateProfiles(cfg Scenario) error {
+	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
+		if err := validateProfile("profiles."+name, cfg.Profiles[name]); err != nil {
 			return err
 		}
-	}
-	state := make(map[string]uint8, len(profiles))
-	var visit func(string) error
-	visit = func(name string) error {
-		switch state[name] {
-		case 1:
-			return invalid("profiles."+name, "cyclic profile reference")
-		case 2:
-			return nil
-		}
-		state[name] = 1
-		for i, stage := range profiles[name].Stages {
-			if _, ok := profiles[stage.Profile]; !ok {
+		for i, stage := range cfg.Profiles[name].Stages {
+			if _, ok := cfg.Profiles[stage.Profile]; !ok {
 				return invalid(fmt.Sprintf("profiles.%s.stages[%d].profile", name, i), "unknown profile")
 			}
-			if err := visit(stage.Profile); err != nil {
-				return err
-			}
-		}
-		state[name] = 2
-		return nil
-	}
-	for _, name := range names {
-		if err := visit(name); err != nil {
-			return err
 		}
 	}
-	return nil
+	_, err := BuildProfiles(cfg)
+	return err
 }
 
 func validateProfile(path string, p Profile) error {
@@ -171,7 +150,7 @@ func validateProfile(path string, p Profile) error {
 	case "sine":
 		valid = p.Period > 0 && p.Amplitude <= p.Baseline && !math.IsInf(p.Phase, 0) && !math.IsNaN(p.Phase)
 	case "random":
-		valid = p.Interval > 0 && p.Max >= p.Min
+		valid = p.Interval > 0 && p.Max >= p.Min && oneOf(p.Distribution, "", "uniform")
 	case "soak":
 		valid = p.Warmup >= 0 && p.Steady > 0 && p.Cooldown >= 0
 	case "composite":

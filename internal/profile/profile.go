@@ -21,6 +21,17 @@ type Options struct {
 	Duration      time.Duration
 	Interval      time.Duration
 	SpikeDuration time.Duration
+	Min           float64
+	Amplitude     float64
+	Phase         float64
+	Period        time.Duration
+	Warmup        time.Duration
+	Steady        time.Duration
+	Cooldown      time.Duration
+	Seed          uint64
+	Distribution  string
+	Repeat        int
+	Stages        []Stage
 }
 
 // Builtins returns the immutable registry of implemented rate profiles.
@@ -31,6 +42,7 @@ func Builtins() (registry.Registry[Options, scheduler.LoadProfile], error) {
 		make registry.Factory[Options, scheduler.LoadProfile]
 	}{
 		{"constant", newConstant}, {"ramp", newRamp}, {"staircase", newStaircase}, {"spike", newSpike},
+		{"sine", newSine}, {"random", newRandom}, {"soak", newSoak}, {"composite", newComposite},
 	} {
 		if err := builder.Register(entry.name, entry.make); err != nil {
 			return builder.Build(), err
