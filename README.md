@@ -55,3 +55,15 @@ YAML anchors поддерживаются в пределах лимитов з�
 При SIGINT или SIGTERM CLI останавливает планирование, завершает очередь в
 пределах `runtime.shutdown_timeout`, пишет итоговый отчёт и возвращает код 130.
 Проверить этот путь можно через `make test-e2e`.
+
+## Синтетический scrape
+
+```sh
+./bin/tstorm serve prometheus --config configs/examples/scrape.yaml
+curl -fsS http://127.0.0.1:9091/metrics
+```
+
+Команда поддерживает фиксированный набор counter и gauge series. Снимки
+обновляются по профилю нагрузки с интервалом `--refresh` независимо от частоты
+scrape. Формат Prometheus Text 0.0.4 или OpenMetrics 1.0 выбирается заголовком
+`Accept`.

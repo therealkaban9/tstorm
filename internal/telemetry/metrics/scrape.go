@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"fmt"
 	"mime"
 	"net/http"
 	"strconv"
@@ -21,13 +22,25 @@ type ScrapeHandler struct {
 
 // Publish replaces the served snapshot only after both encodings succeed.
 func (s *ScrapeHandler) Publish(families []FamilySnapshot) error {
+	return s.PublishBounded(families, 0)
+}
+
+// PublishBounded keeps the last snapshot if either payload exceeds maxBytes.
+// A zero limit leaves the payload size to the caller's own bounds.
+func (s *ScrapeHandler) PublishBounded(families []FamilySnapshot, maxBytes int64) error {
 	prometheus, err := AppendText(nil, families, PrometheusText)
 	if err != nil {
 		return err
 	}
+	if maxBytes > 0 && int64(len(prometheus)) > maxBytes {
+		return fmt.Errorf("scrape snapshot exceeds configured payload limit")
+	}
 	openMetrics, err := AppendText(nil, families, OpenMetricsText)
 	if err != nil {
 		return err
+	}
+	if maxBytes > 0 && int64(len(openMetrics)) > maxBytes {
+		return fmt.Errorf("scrape snapshot exceeds configured payload limit")
 	}
 	s.current.Store(&scrapeSnapshot{prometheus: prometheus, openMetrics: openMetrics})
 	return nil

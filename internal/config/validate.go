@@ -216,7 +216,7 @@ func validateGenerator(path string, g Generator, maxSeries int) error {
 
 func validateExporter(path string, e Exporter) error {
 	switch e.Type {
-	case "discard", "stdout":
+	case "discard", "stdout", "scrape":
 	case "file":
 		if strings.TrimSpace(e.Path) == "" {
 			return invalid(path+".path", "is required for file exporter")
@@ -248,7 +248,7 @@ func validateExporter(path string, e Exporter) error {
 		if e.Type == "otlp_grpc" && e.TLS != nil && !e.TLS.Enabled {
 			return invalid(path+".auth", "credentials require TLS")
 		}
-		if oneOf(e.Type, "discard", "stdout", "file") {
+		if oneOf(e.Type, "discard", "stdout", "file", "scrape") {
 			return invalid(path+".auth", "unsupported for local exporter")
 		}
 	}
@@ -330,7 +330,7 @@ func validatePipelineExporters(path string, p Pipeline, exporters map[string]Exp
 		}
 		names[name] = true
 		switch {
-		case oneOf(e.Type, "prometheus_remote_write", "victoria_metrics_jsonline") && p.Signal != "metrics":
+		case oneOf(e.Type, "scrape", "prometheus_remote_write", "victoria_metrics_jsonline") && p.Signal != "metrics":
 			return invalid(field, "exporter requires metrics")
 		case oneOf(e.Type, "victoria_logs_jsonline", "loki", "elasticsearch") && p.Signal != "logs":
 			return invalid(field, "exporter requires logs")
