@@ -6,8 +6,8 @@ BENCH ?= .
 BENCH_COUNT ?= 5
 BENCH_TAGS ?=
 FUZZ_TIME ?= 5s
-GOLANGCI_LINT_VERSION := v2.5.0
-GOVULNCHECK_VERSION := v1.1.4
+GOLANGCI_LINT_VERSION := v2.14.0
+GOVULNCHECK_VERSION := v1.10.0
 BENCHSTAT_VERSION := v0.0.0-20230113213139-801c7ef9e5c5
 
 .PHONY: build install fmt fmt-check lint vet vuln check test test-race test-cover \
