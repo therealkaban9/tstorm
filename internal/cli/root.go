@@ -33,6 +33,9 @@ func Run(ctx context.Context, args []string, out, stderr io.Writer, build BuildI
 	root.SetArgs(args)
 	root.SetOut(out)
 	root.SetErr(stderr)
+	var options configFlags
+	options.bind(root.PersistentFlags())
+	root.AddCommand(newConfigCommands(&options), newInspectCommands(&options))
 	root.SetVersionTemplate("{{.Name}} {{.Version}}\n")
 	root.AddCommand(&cobra.Command{
 		Use:   "version",

@@ -190,7 +190,7 @@ type Fanout struct {
 type Transport struct {
 	Timeout     time.Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 	MaxInFlight int           `yaml:"max_in_flight,omitempty" json:"max_in_flight,omitempty"`
-	Keepalive   time.Duration `yaml:"keepalive,omitempty" json:"keepalive,omitempty"`
+	Keepalive   time.Duration `yaml:"keepalive" json:"keepalive,omitempty"`
 	Retry       Retry         `yaml:"retry,omitempty" json:"retry,omitempty"`
 }
 type Retry struct {
@@ -198,7 +198,7 @@ type Retry struct {
 	MaxAttempts    int           `yaml:"max_attempts,omitempty" json:"max_attempts,omitempty"`
 	InitialBackoff time.Duration `yaml:"initial_backoff,omitempty" json:"initial_backoff,omitempty"`
 	MaxBackoff     time.Duration `yaml:"max_backoff,omitempty" json:"max_backoff,omitempty"`
-	Jitter         float64       `yaml:"jitter,omitempty" json:"jitter,omitempty"`
+	Jitter         float64       `yaml:"jitter" json:"jitter,omitempty"`
 }
 type Observability struct {
 	Metrics Server  `yaml:"metrics,omitempty" json:"metrics,omitempty"`

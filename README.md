@@ -22,3 +22,19 @@ go build -o ./bin/tstorm ./cmd/tstorm
 `make bench-compare BASELINE=<путь-к-базовому-замеру>`. Для профиля укажите пакет и
 фильтр бенчмарка, например `make profile-cpu PKG=./internal/<пакет> BENCH=<имя>`.
 `make test-integration` и `make test-e2e` используют отдельные build tags.
+
+## Конфигурация
+
+```sh
+./bin/tstorm config init > local.yaml
+./bin/tstorm config validate --config local.yaml
+./bin/tstorm config render --config local.yaml
+./bin/tstorm inspect cardinality --config local.yaml
+```
+
+Эти команды работают локально. Порядок настроек — явно заданные флаги,
+переменные `TSTORM_*`, значения YAML и defaults. Значения YAML могут ссылаться на
+окружение через `${NAME}`; токены экспортёров задаются через `auth.token_env`.
+`config render` скрывает разрешённые токены и query-параметры endpoint.
+YAML anchors поддерживаются в пределах лимитов загрузчика; merge keys запрещены.
+`make schema` обновляет [JSON Schema](schemas/config.v1.schema.json).
