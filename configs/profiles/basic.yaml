@@ -1,0 +1,6 @@
+# Merge the profiles mapping into a tstorm/v1 Scenario.
+profiles:
+  constant: {type: constant, rate: 100}
+  ramp: {type: ramp, start: 20, end: 100, duration: 30s}
+  staircase: {type: staircase, start: 20, step: 20, max: 100, interval: 10s}
+  spike: {type: spike, baseline: 25, peak: 100, interval: 20s, spike_duration: 2s}
