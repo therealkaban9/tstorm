@@ -39,17 +39,19 @@ type queueEntry[T any] struct {
 // Queue limits the number and total byte weight of retained items. The caller
 // computes a stable weight and transfers ownership on a successful admission.
 type Queue[T any] struct {
-	mu      sync.Mutex
-	readers *sync.Cond
-	writers *sync.Cond
-	ring    []queueEntry[T]
-	policy  QueuePolicy
-	limit   int64
-	budget  *byteBudget
-	head    int
-	count   int
-	bytes   int64
-	closed  bool
+	mu        sync.Mutex
+	readers   *sync.Cond
+	writers   *sync.Cond
+	ring      []queueEntry[T]
+	policy    QueuePolicy
+	limit     int64
+	budget    *byteBudget
+	head      int
+	count     int
+	bytes     int64
+	peakItems int
+	peakBytes int64
+	closed    bool
 }
 
 func NewQueue[T any](items int, bytes int64, policy QueuePolicy) (*Queue[T], error) {
@@ -124,6 +126,8 @@ func (q *Queue[T]) Push(ctx context.Context, value T, weight int64) (Admission, 
 	q.ring[index] = queueEntry[T]{value: value, weight: weight}
 	q.count++
 	q.bytes += weight
+	q.peakItems = max(q.peakItems, q.count)
+	q.peakBytes = max(q.peakBytes, q.bytes)
 	q.readers.Signal()
 	result.Accepted = true
 	return result, nil
@@ -172,6 +176,13 @@ func (q *Queue[T]) Depth() (items int, bytes int64) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.count, q.bytes
+}
+
+// HighWater returns the largest retained item count and byte weight.
+func (q *Queue[T]) HighWater() (items int, bytes int64) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.peakItems, q.peakBytes
 }
 
 // Close stops admission and wakes both producers and consumers; items can still be drained.

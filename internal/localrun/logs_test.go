@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -22,6 +23,8 @@ func TestRunLogsWritesBoundedNDJSON(t *testing.T) {
 	}
 	cfg.Runtime.Duration = 20 * time.Millisecond
 	cfg.Runtime.Workers = 2
+	cfg.Report.Enabled = true
+	cfg.Report.Output = filepath.Join(t.TempDir(), "report.json")
 	cfg.Profiles["local"] = config.Profile{Type: "constant", Rate: 1000}
 	cfg.Exporters["discard"] = config.Exporter{Type: "stdout"}
 	cfg.Pipelines[0].Batch.MaxItems = 3
@@ -34,6 +37,17 @@ func TestRunLogsWritesBoundedNDJSON(t *testing.T) {
 	if got.Accepted < 19 || got.Accepted != got.Generated || got.Accepted != got.Scheduled ||
 		got.Unknown != 0 || got.Missed != 0 || got.Evicted != 0 || got.Remaining != 0 || got.Bytes != uint64(output.Len()) {
 		t.Fatalf("report=%+v output bytes=%d", got, output.Len())
+	}
+
+	contents, err := os.ReadFile(cfg.Report.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Result
+	if err := json.Unmarshal(contents, &saved); err != nil || saved.ExitReason != "completed" ||
+		saved.Accepted != got.Accepted || saved.TargetRate == nil || *saved.TargetRate != 1000 ||
+		saved.Resources.PeakGoroutines == 0 || saved.ExportP99NS == 0 || saved.ExportAttempts == 0 {
+		t.Fatalf("invalid saved report: %+v, %v", saved, err)
 	}
 
 	seen := map[uint64]bool{}

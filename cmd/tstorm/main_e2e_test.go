@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,8 @@ func TestSIGTERMDrainsLocalLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	input = bytes.Replace(input, []byte("discard: {type: discard}"), []byte("discard: {type: stdout}"), 1)
+	reportPath := filepath.Join(dir, "report.json")
+	input = fmt.Appendf(input, "report: {enabled: true, interval: 20ms, output: %q}\n", reportPath)
 	config := filepath.Join(dir, "logs.yaml")
 	if err := os.WriteFile(config, input, 0o600); err != nil {
 		t.Fatal(err)
@@ -91,10 +94,19 @@ func TestSIGTERMDrainsLocalLogs(t *testing.T) {
 		t.Fatal("SIGTERM did not finish within the drain budget")
 	}
 	var report struct {
-		Accepted  int `json:"accepted"`
-		Remaining int `json:"remaining"`
+		Accepted   int    `json:"accepted"`
+		Remaining  int    `json:"remaining"`
+		ExitReason string `json:"exit_reason"`
 	}
-	if err := json.NewDecoder(&stderr).Decode(&report); err != nil || report.Accepted == 0 || report.Remaining != 0 {
+	if err := json.NewDecoder(&stderr).Decode(&report); err != nil || report.Accepted == 0 || report.Remaining != 0 || report.ExitReason != "interrupted" {
 		t.Fatalf("final report = %+v, error = %v", report, err)
 	}
+	data, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &report); err != nil || report.Accepted == 0 || report.ExitReason != "interrupted" {
+		t.Fatalf("persisted report = %+v, error = %v", report, err)
+	}
+
 }

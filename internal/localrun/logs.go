@@ -2,15 +2,19 @@ package localrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"tstorm/internal/config"
 	"tstorm/internal/engine"
 	"tstorm/internal/exporter"
+	"tstorm/internal/report"
 	"tstorm/internal/scheduler"
 	"tstorm/internal/telemetry/logs"
 )
@@ -23,14 +27,27 @@ var messages = [...]string{
 
 // Result separates scheduled load, misses, completed exports and unfinished work.
 type Result struct {
-	Scheduled uint64 `json:"scheduled"`
-	Generated uint64 `json:"generated"`
-	Accepted  uint64 `json:"accepted"`
-	Unknown   uint64 `json:"unknown"`
-	Missed    uint64 `json:"missed"`
-	Evicted   uint64 `json:"evicted"`
-	Remaining uint64 `json:"remaining"`
-	Bytes     uint64 `json:"bytes"`
+	report.Metadata
+	Resources        report.Resources `json:"resources"`
+	RateUnit         string           `json:"rate_unit"`
+	TargetRate       *float64         `json:"target_rate,omitempty"`
+	AchievedRate     float64          `json:"achieved_rate"`
+	Enqueued         uint64           `json:"enqueued"`
+	ExportAttempts   uint64           `json:"export_attempts"`
+	QueuePeakBatches int              `json:"queue_peak_batches"`
+	QueuePeakBytes   int64            `json:"queue_peak_bytes"`
+	SchedulerLagNS   int64            `json:"scheduler_lag_max_ns"`
+	ExportP50NS      uint64           `json:"export_p50_upper_ns"`
+	ExportP95NS      uint64           `json:"export_p95_upper_ns"`
+	ExportP99NS      uint64           `json:"export_p99_upper_ns"`
+	Scheduled        uint64           `json:"scheduled"`
+	Generated        uint64           `json:"generated"`
+	Accepted         uint64           `json:"accepted"`
+	Unknown          uint64           `json:"unknown"`
+	Missed           uint64           `json:"missed"`
+	Evicted          uint64           `json:"evicted"`
+	Remaining        uint64           `json:"remaining"`
+	Bytes            uint64           `json:"bytes"`
 }
 
 type localPlan struct {
@@ -59,6 +76,9 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		(dest.Encoding != "" && dest.Encoding != "ndjson") || dest.Compression != "" {
 		return localPlan{}, fmt.Errorf("local logs run supports uncompressed NDJSON with discard, stdout or file")
 	}
+	if dest.Type == "file" && cfg.Report.Enabled && cfg.Report.Output != "" && sameFile(dest.Path, cfg.Report.Output) {
+		return localPlan{}, fmt.Errorf("log exporter and report must use different files")
+	}
 	g := cfg.Generators[p.Generator]
 	if len(g.Styles) > 1 || (len(g.Styles) == 1 && (g.Styles[0].Name != "json" || g.Styles[0].Weight <= 0)) ||
 		len(g.Severity) > 0 || g.MessageSize != (config.MessageSize{}) || g.Stacktrace != (config.Stacktrace{}) ||
@@ -70,9 +90,6 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 	}
 	if cfg.Runtime.GOMAXPROCS != 0 || cfg.Transport.Retry.Enabled {
 		return localPlan{}, fmt.Errorf("local logs run does not support process CPU overrides or retries")
-	}
-	if cfg.Report.Enabled {
-		return localPlan{}, fmt.Errorf("local logs run currently returns a final report to stderr")
 	}
 	profiles, err := config.BuildProfiles(cfg)
 	if err != nil {
@@ -112,6 +129,17 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 	}, nil
 }
 
+func sameFile(first, second string) bool {
+	a, errA := filepath.Abs(first)
+	b, errB := filepath.Abs(second)
+	if errA == nil && errB == nil && a == b {
+		return true
+	}
+	firstInfo, errA := os.Stat(first)
+	secondInfo, errB := os.Stat(second)
+	return errA == nil && errB == nil && os.SameFile(firstInfo, secondInfo)
+}
+
 // CheckLogs checks local mode without allocating worker buffers or opening sinks.
 func CheckLogs(cfg config.Scenario) error {
 	_, err := makePlan(cfg)
@@ -119,12 +147,37 @@ func CheckLogs(cfg config.Scenario) error {
 }
 
 // RunLogs executes the currently supported local JSON log pipeline.
-func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (Result, error) {
+func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (result Result, err error) {
 	plan, err := makePlan(cfg)
-	var result Result
 	if err != nil {
 		return result, err
 	}
+	effective, err := config.Render(cfg)
+	if err != nil {
+		return result, err
+	}
+	started := time.Now()
+	result.Metadata = report.NewMetadata(cfg.Metadata.Name, cfg.Runtime.Seed, effective, started)
+	result.RateUnit = plan.pipeline.RateUnit
+	if configured := cfg.Profiles[plan.pipeline.Profile]; configured.Type == "constant" {
+		result.TargetRate = &configured.Rate
+	}
+	result.Resources.Observe()
+	var shutdown engine.Shutdown
+	defer func() {
+		finished := time.Now()
+		result.Finish(finished, err, shutdown.TimedOut)
+		if elapsed := finished.Sub(started).Seconds(); elapsed > 0 {
+			result.AchievedRate = float64(result.Accepted) / elapsed
+		}
+		result.Resources.Observe()
+		if cfg.Report.Enabled && cfg.Report.Output != "" {
+			if writeErr := report.WriteFile(cfg.Report.Output, result); writeErr != nil {
+				err = errors.Join(err, writeErr)
+				result.Finish(finished, err, shutdown.TimedOut)
+			}
+		}
+	}()
 	queue, err := engine.NewQueue[scheduler.Batch](plan.queueRecords, int64(plan.queueRecords)*jobReservationBytes, engine.QueuePolicy(plan.pipeline.Queue.Policy))
 	if err != nil {
 		return result, err
@@ -154,7 +207,8 @@ func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (Result
 		}
 		handlers[i] = workers[i].process
 	}
-	_, err = engine.RunLifecycle(ctx, queue, handlers, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
+	nextSample := started.Add(cfg.Report.Interval)
+	shutdown, err = engine.RunLifecycle(ctx, queue, handlers, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
 		Schedule: func(ctx context.Context) error {
 			return scheduler.Run(ctx, plan.scheduler, plan.profile, nil,
 				func(ctx context.Context, job scheduler.Batch) (int, error) {
@@ -168,17 +222,30 @@ func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (Result
 				}, func(tick scheduler.Tick) {
 					result.Scheduled += tick.Planned
 					result.Missed += tick.Missed
+					result.Enqueued += uint64(tick.Admitted)
+					result.SchedulerLagNS = max(result.SchedulerLagNS, tick.Lag.Nanoseconds())
+					if cfg.Report.Enabled && !time.Now().Before(nextSample) {
+						result.Resources.Observe()
+						nextSample = time.Now().Add(cfg.Report.Interval)
+					}
 				})
 		},
 		Close: sink.Close,
 	})
+	var latency report.Latency
 	for i := range workers {
 		worker := &workers[i]
 		result.Generated += worker.generated
 		result.Accepted += worker.accepted
 		result.Unknown += worker.unknown
 		result.Bytes += worker.bytes
+		result.ExportAttempts += worker.attempts
+		latency.Merge(worker.latency)
 	}
+	result.QueuePeakBatches, result.QueuePeakBytes = queue.HighWater()
+	result.ExportP50NS = latency.QuantileUpperNS(50)
+	result.ExportP95NS = latency.QuantileUpperNS(95)
+	result.ExportP99NS = latency.QuantileUpperNS(99)
 	result.Remaining = result.Scheduled - result.Missed - result.Evicted - result.Accepted - result.Unknown
 	return result, err
 }
@@ -204,6 +271,8 @@ type logWorker struct {
 	send                                func(context.Context, []byte, int) (engine.ExportResult, error)
 	buffer                              []byte
 	generated, accepted, unknown, bytes uint64
+	attempts                            uint64
+	latency                             report.Latency
 }
 
 func (w *logWorker) process(ctx context.Context, job scheduler.Batch) error {
@@ -255,7 +324,10 @@ func (w *logWorker) flush(ctx context.Context, payload []byte, count int) error 
 	if count == 0 {
 		return nil
 	}
+	start := time.Now()
 	result, err := w.send(ctx, payload, count)
+	w.latency.Observe(time.Since(start))
+	w.attempts++
 	w.accepted += uint64(result.Accepted)
 	w.unknown += uint64(result.Unknown)
 	w.bytes += uint64(result.Bytes)

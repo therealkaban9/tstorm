@@ -81,3 +81,8 @@ make sandbox-prometheus-down
 Проверка ждёт сохранённых серий в Prometheus и читает их через PromQL. При
 других портах задайте `TSTORM_SCRAPE_PORT`, `TSTORM_PROMETHEUS_PORT` и
 `TSTORM_PROMETHEUS_URL` для тестового запроса.
+
+Для записи финального отчёта локального прогона укажите в YAML
+`report: {enabled: true, interval: 1s, output: ./report.json}`. Отчёт содержит
+плановый и фактический темп, максимум очереди, верхние границы перцентилей
+экспорта, пиковое потребление памяти и причину завершения.
