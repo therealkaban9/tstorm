@@ -1,0 +1,1155 @@
+{
+  "$defs": {
+    "Attributes": {
+      "additionalProperties": false,
+      "properties": {
+        "max_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "min_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Auth": {
+      "additionalProperties": false,
+      "properties": {
+        "token_env": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Batch": {
+      "additionalProperties": false,
+      "properties": {
+        "flush_interval": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "max_bytes": {
+          "type": "string"
+        },
+        "max_items": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Cardinality": {
+      "additionalProperties": false,
+      "properties": {
+        "active_series": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "churn_per_second": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Compatibility": {
+      "additionalProperties": false,
+      "properties": {
+        "unsupported_feature": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Exporter": {
+      "additionalProperties": false,
+      "properties": {
+        "auth": {
+          "$ref": "#/$defs/Auth"
+        },
+        "compression": {
+          "type": "string"
+        },
+        "encoding": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "tls": {
+          "$ref": "#/$defs/TLS"
+        },
+        "type": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "Faker": {
+      "additionalProperties": false,
+      "properties": {
+        "locale": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Fanout": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "slow_exporter_policy": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Generator": {
+      "additionalProperties": false,
+      "properties": {
+        "attributes": {
+          "$ref": "#/$defs/Attributes"
+        },
+        "cardinality": {
+          "$ref": "#/$defs/Cardinality"
+        },
+        "error_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "exemplar_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "labels": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Label"
+          },
+          "type": "object"
+        },
+        "message_size": {
+          "$ref": "#/$defs/MessageSize"
+        },
+        "metric_types": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                "type": "string"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "multiline": {
+          "$ref": "#/$defs/Multiline"
+        },
+        "presets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/Provider"
+          },
+          "type": "array"
+        },
+        "severity": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+                "type": "string"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "stacktrace": {
+          "$ref": "#/$defs/Stacktrace"
+        },
+        "styles": {
+          "items": {
+            "$ref": "#/$defs/Style"
+          },
+          "type": "array"
+        },
+        "topology": {
+          "$ref": "#/$defs/Topology"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "Label": {
+      "additionalProperties": false,
+      "properties": {
+        "cardinality": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Limits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_active_series": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "max_payload_bytes": {
+          "type": "string"
+        },
+        "max_queue_bytes": {
+          "type": "string"
+        },
+        "memory_soft_limit": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Logging": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "MessageSize": {
+      "additionalProperties": false,
+      "properties": {
+        "distribution": {
+          "type": "string"
+        },
+        "max_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "mean_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "median_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "min_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Multiline": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "max_lines": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Observability": {
+      "additionalProperties": false,
+      "properties": {
+        "health": {
+          "$ref": "#/$defs/Server"
+        },
+        "logging": {
+          "$ref": "#/$defs/Logging"
+        },
+        "metrics": {
+          "$ref": "#/$defs/Server"
+        },
+        "pprof": {
+          "$ref": "#/$defs/Server"
+        }
+      },
+      "type": "object"
+    },
+    "Pipeline": {
+      "additionalProperties": false,
+      "properties": {
+        "batch": {
+          "$ref": "#/$defs/Batch"
+        },
+        "exporters": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fanout": {
+          "$ref": "#/$defs/Fanout"
+        },
+        "generator": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "queue": {
+          "$ref": "#/$defs/Queue"
+        },
+        "rate_unit": {
+          "type": "string"
+        },
+        "signal": {
+          "type": "string"
+        },
+        "workers": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "signal",
+        "generator",
+        "profile",
+        "rate_unit",
+        "batch",
+        "queue",
+        "exporters"
+      ],
+      "type": "object"
+    },
+    "Profile": {
+      "additionalProperties": false,
+      "properties": {
+        "amplitude": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "baseline": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "cooldown": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "distribution": {
+          "type": "string"
+        },
+        "duration": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "interval": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "peak": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "period": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "repeat": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "spike_duration": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "stages": {
+          "items": {
+            "$ref": "#/$defs/Stage"
+          },
+          "type": "array"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "steady": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "warmup": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "Provider": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Queue": {
+      "additionalProperties": false,
+      "properties": {
+        "capacity": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "max_bytes": {
+          "type": "string"
+        },
+        "policy": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Report": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "format": {
+          "type": "string"
+        },
+        "interval": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Retry": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "initial_backoff": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "jitter": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "max_attempts": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "max_backoff": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Runtime": {
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "gomaxprocs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "shutdown_timeout": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "workers": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Scenario": {
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "const": "tstorm/v1"
+        },
+        "compatibility": {
+          "$ref": "#/$defs/Compatibility"
+        },
+        "exporters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Exporter"
+          },
+          "type": "object"
+        },
+        "faker": {
+          "$ref": "#/$defs/Faker"
+        },
+        "generators": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Generator"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "const": "Scenario"
+        },
+        "metadata": {
+          "$ref": "#/$defs/Metadata"
+        },
+        "observability": {
+          "$ref": "#/$defs/Observability"
+        },
+        "pipelines": {
+          "items": {
+            "$ref": "#/$defs/Pipeline"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "profiles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Profile"
+          },
+          "type": "object"
+        },
+        "report": {
+          "$ref": "#/$defs/Report"
+        },
+        "runtime": {
+          "$ref": "#/$defs/Runtime"
+        },
+        "scheduler": {
+          "$ref": "#/$defs/Scheduler"
+        },
+        "transport": {
+          "$ref": "#/$defs/Transport"
+        }
+      },
+      "required": [
+        "apiVersion",
+        "kind",
+        "metadata",
+        "profiles",
+        "generators",
+        "exporters",
+        "pipelines"
+      ],
+      "type": "object"
+    },
+    "Scheduler": {
+      "additionalProperties": false,
+      "properties": {
+        "max_catchup_burst": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "mode": {
+          "type": "string"
+        },
+        "overload_policy": {
+          "type": "string"
+        },
+        "resolution": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Server": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "listen": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Stacktrace": {
+      "additionalProperties": false,
+      "properties": {
+        "max_frames": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "min_frames": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "nested_causes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "probability": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Stage": {
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Style": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TLS": {
+      "additionalProperties": false,
+      "properties": {
+        "ca_file": {
+          "type": "string"
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "insecure_skip_verify": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Topology": {
+      "additionalProperties": false,
+      "properties": {
+        "max_children": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "max_depth": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "max_spans": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "min_depth": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "min_spans": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Transport": {
+      "additionalProperties": false,
+      "properties": {
+        "keepalive": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "max_in_flight": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "retry": {
+          "$ref": "#/$defs/Retry"
+        },
+        "timeout": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/Scenario",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "tstorm/v1 Scenario"
+}

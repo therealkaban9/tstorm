@@ -10,214 +10,214 @@ const (
 type Scenario struct {
 	APIVersion    string               `yaml:"apiVersion" json:"apiVersion"`
 	Kind          string               `yaml:"kind" json:"kind"`
-	Metadata      Metadata             `yaml:"metadata" json:"metadata"`
-	Runtime       Runtime              `yaml:"runtime" json:"runtime"`
-	Scheduler     Scheduler            `yaml:"scheduler" json:"scheduler"`
-	Faker         Faker                `yaml:"faker" json:"faker"`
-	Compatibility Compatibility        `yaml:"compatibility" json:"compatibility"`
-	Profiles      map[string]Profile   `yaml:"profiles" json:"profiles"`
-	Generators    map[string]Generator `yaml:"generators" json:"generators"`
-	Exporters     map[string]Exporter  `yaml:"exporters" json:"exporters"`
-	Pipelines     []Pipeline           `yaml:"pipelines" json:"pipelines"`
-	Transport     Transport            `yaml:"transport" json:"transport"`
-	Observability Observability        `yaml:"observability" json:"observability"`
-	Report        Report               `yaml:"report" json:"report"`
+	Metadata      Metadata             `yaml:"metadata,omitempty" json:"metadata,omitempty"`
+	Runtime       Runtime              `yaml:"runtime,omitempty" json:"runtime,omitempty"`
+	Scheduler     Scheduler            `yaml:"scheduler,omitempty" json:"scheduler,omitempty"`
+	Faker         Faker                `yaml:"faker,omitempty" json:"faker,omitempty"`
+	Compatibility Compatibility        `yaml:"compatibility,omitempty" json:"compatibility,omitempty"`
+	Profiles      map[string]Profile   `yaml:"profiles,omitempty" json:"profiles,omitempty"`
+	Generators    map[string]Generator `yaml:"generators,omitempty" json:"generators,omitempty"`
+	Exporters     map[string]Exporter  `yaml:"exporters,omitempty" json:"exporters,omitempty"`
+	Pipelines     []Pipeline           `yaml:"pipelines,omitempty" json:"pipelines,omitempty"`
+	Transport     Transport            `yaml:"transport,omitempty" json:"transport,omitempty"`
+	Observability Observability        `yaml:"observability,omitempty" json:"observability,omitempty"`
+	Report        Report               `yaml:"report,omitempty" json:"report,omitempty"`
 }
 type Metadata struct {
-	Name        string `yaml:"name" json:"name"`
-	Description string `yaml:"description" json:"description"`
+	Name        string `yaml:"name,omitempty" json:"name,omitempty"`
+	Description string `yaml:"description,omitempty" json:"description,omitempty"`
 }
 type Runtime struct {
-	Duration        time.Duration `yaml:"duration" json:"duration"`
+	Duration        time.Duration `yaml:"duration,omitempty" json:"duration,omitempty"`
 	Seed            int64         `yaml:"seed" json:"seed"`
-	Workers         int           `yaml:"workers" json:"workers"`
-	GOMAXPROCS      int           `yaml:"gomaxprocs" json:"gomaxprocs"`
-	ShutdownTimeout time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
-	Limits          Limits        `yaml:"limits" json:"limits"`
+	Workers         int           `yaml:"workers,omitempty" json:"workers,omitempty"`
+	GOMAXPROCS      int           `yaml:"gomaxprocs,omitempty" json:"gomaxprocs,omitempty"`
+	ShutdownTimeout time.Duration `yaml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
+	Limits          Limits        `yaml:"limits,omitempty" json:"limits,omitempty"`
 }
 type Limits struct {
-	MemorySoftLimit string `yaml:"memory_soft_limit" json:"memory_soft_limit"`
-	MaxQueueBytes   string `yaml:"max_queue_bytes" json:"max_queue_bytes"`
-	MaxActiveSeries int    `yaml:"max_active_series" json:"max_active_series"`
-	MaxPayloadBytes string `yaml:"max_payload_bytes" json:"max_payload_bytes"`
+	MemorySoftLimit string `yaml:"memory_soft_limit,omitempty" json:"memory_soft_limit,omitempty"`
+	MaxQueueBytes   string `yaml:"max_queue_bytes,omitempty" json:"max_queue_bytes,omitempty"`
+	MaxActiveSeries int    `yaml:"max_active_series,omitempty" json:"max_active_series,omitempty"`
+	MaxPayloadBytes string `yaml:"max_payload_bytes,omitempty" json:"max_payload_bytes,omitempty"`
 }
 type Scheduler struct {
-	Mode            string        `yaml:"mode" json:"mode"`
-	Resolution      time.Duration `yaml:"resolution" json:"resolution"`
-	MaxCatchupBurst int           `yaml:"max_catchup_burst" json:"max_catchup_burst"`
-	OverloadPolicy  string        `yaml:"overload_policy" json:"overload_policy"`
+	Mode            string        `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Resolution      time.Duration `yaml:"resolution,omitempty" json:"resolution,omitempty"`
+	MaxCatchupBurst int           `yaml:"max_catchup_burst,omitempty" json:"max_catchup_burst,omitempty"`
+	OverloadPolicy  string        `yaml:"overload_policy,omitempty" json:"overload_policy,omitempty"`
 }
 type Faker struct {
-	Mode   string `yaml:"mode" json:"mode"`
-	Locale string `yaml:"locale" json:"locale"`
+	Mode   string `yaml:"mode,omitempty" json:"mode,omitempty"`
+	Locale string `yaml:"locale,omitempty" json:"locale,omitempty"`
 }
 type Compatibility struct {
-	UnsupportedFeature string `yaml:"unsupported_feature" json:"unsupported_feature"`
+	UnsupportedFeature string `yaml:"unsupported_feature,omitempty" json:"unsupported_feature,omitempty"`
 }
 type Profile struct {
-	Type          string        `yaml:"type" json:"type"`
-	Rate          float64       `yaml:"rate" json:"rate"`
-	Start         float64       `yaml:"start" json:"start"`
-	End           float64       `yaml:"end" json:"end"`
-	Step          float64       `yaml:"step" json:"step"`
-	Max           float64       `yaml:"max" json:"max"`
-	Min           float64       `yaml:"min" json:"min"`
-	Baseline      float64       `yaml:"baseline" json:"baseline"`
-	Peak          float64       `yaml:"peak" json:"peak"`
-	Amplitude     float64       `yaml:"amplitude" json:"amplitude"`
-	Phase         float64       `yaml:"phase" json:"phase"`
-	Interval      time.Duration `yaml:"interval" json:"interval"`
-	SpikeDuration time.Duration `yaml:"spike_duration" json:"spike_duration"`
-	Period        time.Duration `yaml:"period" json:"period"`
-	Duration      time.Duration `yaml:"duration" json:"duration"`
-	Warmup        time.Duration `yaml:"warmup" json:"warmup"`
-	Steady        time.Duration `yaml:"steady" json:"steady"`
-	Cooldown      time.Duration `yaml:"cooldown" json:"cooldown"`
-	Distribution  string        `yaml:"distribution" json:"distribution"`
-	Repeat        int           `yaml:"repeat" json:"repeat"`
-	Stages        []Stage       `yaml:"stages" json:"stages"`
+	Type          string        `yaml:"type,omitempty" json:"type,omitempty"`
+	Rate          float64       `yaml:"rate,omitempty" json:"rate,omitempty"`
+	Start         float64       `yaml:"start,omitempty" json:"start,omitempty"`
+	End           float64       `yaml:"end,omitempty" json:"end,omitempty"`
+	Step          float64       `yaml:"step,omitempty" json:"step,omitempty"`
+	Max           float64       `yaml:"max,omitempty" json:"max,omitempty"`
+	Min           float64       `yaml:"min,omitempty" json:"min,omitempty"`
+	Baseline      float64       `yaml:"baseline,omitempty" json:"baseline,omitempty"`
+	Peak          float64       `yaml:"peak,omitempty" json:"peak,omitempty"`
+	Amplitude     float64       `yaml:"amplitude,omitempty" json:"amplitude,omitempty"`
+	Phase         float64       `yaml:"phase,omitempty" json:"phase,omitempty"`
+	Interval      time.Duration `yaml:"interval,omitempty" json:"interval,omitempty"`
+	SpikeDuration time.Duration `yaml:"spike_duration,omitempty" json:"spike_duration,omitempty"`
+	Period        time.Duration `yaml:"period,omitempty" json:"period,omitempty"`
+	Duration      time.Duration `yaml:"duration,omitempty" json:"duration,omitempty"`
+	Warmup        time.Duration `yaml:"warmup,omitempty" json:"warmup,omitempty"`
+	Steady        time.Duration `yaml:"steady,omitempty" json:"steady,omitempty"`
+	Cooldown      time.Duration `yaml:"cooldown,omitempty" json:"cooldown,omitempty"`
+	Distribution  string        `yaml:"distribution,omitempty" json:"distribution,omitempty"`
+	Repeat        int           `yaml:"repeat,omitempty" json:"repeat,omitempty"`
+	Stages        []Stage       `yaml:"stages,omitempty" json:"stages,omitempty"`
 }
 type Stage struct {
-	Duration time.Duration `yaml:"duration" json:"duration"`
-	Profile  string        `yaml:"profile" json:"profile"`
+	Duration time.Duration `yaml:"duration,omitempty" json:"duration,omitempty"`
+	Profile  string        `yaml:"profile,omitempty" json:"profile,omitempty"`
 }
 type Generator struct {
-	Type          string             `yaml:"type" json:"type"`
-	Presets       []string           `yaml:"presets" json:"presets"`
-	Cardinality   Cardinality        `yaml:"cardinality" json:"cardinality"`
-	MetricTypes   map[string]float64 `yaml:"metric_types" json:"metric_types"`
-	Labels        map[string]Label   `yaml:"labels" json:"labels"`
-	ExemplarRatio float64            `yaml:"exemplar_ratio" json:"exemplar_ratio"`
-	Styles        []Style            `yaml:"styles" json:"styles"`
-	Severity      map[string]float64 `yaml:"severity" json:"severity"`
-	MessageSize   MessageSize        `yaml:"message_size" json:"message_size"`
-	Stacktrace    Stacktrace         `yaml:"stacktrace" json:"stacktrace"`
-	Attributes    Attributes         `yaml:"attributes" json:"attributes"`
-	Multiline     Multiline          `yaml:"multiline" json:"multiline"`
-	Topology      Topology           `yaml:"topology" json:"topology"`
-	Providers     []Provider         `yaml:"providers" json:"providers"`
-	ErrorRate     float64            `yaml:"error_rate" json:"error_rate"`
+	Type          string             `yaml:"type,omitempty" json:"type,omitempty"`
+	Presets       []string           `yaml:"presets,omitempty" json:"presets,omitempty"`
+	Cardinality   Cardinality        `yaml:"cardinality,omitempty" json:"cardinality,omitempty"`
+	MetricTypes   map[string]float64 `yaml:"metric_types,omitempty" json:"metric_types,omitempty"`
+	Labels        map[string]Label   `yaml:"labels,omitempty" json:"labels,omitempty"`
+	ExemplarRatio float64            `yaml:"exemplar_ratio,omitempty" json:"exemplar_ratio,omitempty"`
+	Styles        []Style            `yaml:"styles,omitempty" json:"styles,omitempty"`
+	Severity      map[string]float64 `yaml:"severity,omitempty" json:"severity,omitempty"`
+	MessageSize   MessageSize        `yaml:"message_size,omitempty" json:"message_size,omitempty"`
+	Stacktrace    Stacktrace         `yaml:"stacktrace,omitempty" json:"stacktrace,omitempty"`
+	Attributes    Attributes         `yaml:"attributes,omitempty" json:"attributes,omitempty"`
+	Multiline     Multiline          `yaml:"multiline,omitempty" json:"multiline,omitempty"`
+	Topology      Topology           `yaml:"topology,omitempty" json:"topology,omitempty"`
+	Providers     []Provider         `yaml:"providers,omitempty" json:"providers,omitempty"`
+	ErrorRate     float64            `yaml:"error_rate,omitempty" json:"error_rate,omitempty"`
 }
 type Cardinality struct {
-	ActiveSeries   int     `yaml:"active_series" json:"active_series"`
-	ChurnPerSecond float64 `yaml:"churn_per_second" json:"churn_per_second"`
+	ActiveSeries   int     `yaml:"active_series,omitempty" json:"active_series,omitempty"`
+	ChurnPerSecond float64 `yaml:"churn_per_second,omitempty" json:"churn_per_second,omitempty"`
 }
 type Label struct {
-	Cardinality int `yaml:"cardinality" json:"cardinality"`
+	Cardinality int `yaml:"cardinality,omitempty" json:"cardinality,omitempty"`
 }
 type Style struct {
-	Name   string  `yaml:"name" json:"name"`
-	Weight float64 `yaml:"weight" json:"weight"`
+	Name   string  `yaml:"name,omitempty" json:"name,omitempty"`
+	Weight float64 `yaml:"weight,omitempty" json:"weight,omitempty"`
 }
 type MessageSize struct {
-	Distribution string `yaml:"distribution" json:"distribution"`
-	MinBytes     int    `yaml:"min_bytes" json:"min_bytes"`
-	MaxBytes     int    `yaml:"max_bytes" json:"max_bytes"`
-	MeanBytes    int    `yaml:"mean_bytes" json:"mean_bytes"`
-	MedianBytes  int    `yaml:"median_bytes" json:"median_bytes"`
+	Distribution string `yaml:"distribution,omitempty" json:"distribution,omitempty"`
+	MinBytes     int    `yaml:"min_bytes,omitempty" json:"min_bytes,omitempty"`
+	MaxBytes     int    `yaml:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+	MeanBytes    int    `yaml:"mean_bytes,omitempty" json:"mean_bytes,omitempty"`
+	MedianBytes  int    `yaml:"median_bytes,omitempty" json:"median_bytes,omitempty"`
 }
 type Stacktrace struct {
-	Probability  float64 `yaml:"probability" json:"probability"`
-	MinFrames    int     `yaml:"min_frames" json:"min_frames"`
-	MaxFrames    int     `yaml:"max_frames" json:"max_frames"`
-	NestedCauses int     `yaml:"nested_causes" json:"nested_causes"`
+	Probability  float64 `yaml:"probability,omitempty" json:"probability,omitempty"`
+	MinFrames    int     `yaml:"min_frames,omitempty" json:"min_frames,omitempty"`
+	MaxFrames    int     `yaml:"max_frames,omitempty" json:"max_frames,omitempty"`
+	NestedCauses int     `yaml:"nested_causes,omitempty" json:"nested_causes,omitempty"`
 }
 type Attributes struct {
-	MinCount int `yaml:"min_count" json:"min_count"`
-	MaxCount int `yaml:"max_count" json:"max_count"`
+	MinCount int `yaml:"min_count,omitempty" json:"min_count,omitempty"`
+	MaxCount int `yaml:"max_count,omitempty" json:"max_count,omitempty"`
 }
 type Multiline struct {
-	Enabled  bool `yaml:"enabled" json:"enabled"`
-	MaxLines int  `yaml:"max_lines" json:"max_lines"`
+	Enabled  bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	MaxLines int  `yaml:"max_lines,omitempty" json:"max_lines,omitempty"`
 }
 type Topology struct {
-	Type        string `yaml:"type" json:"type"`
-	MinDepth    int    `yaml:"min_depth" json:"min_depth"`
-	MaxDepth    int    `yaml:"max_depth" json:"max_depth"`
-	MinSpans    int    `yaml:"min_spans" json:"min_spans"`
-	MaxSpans    int    `yaml:"max_spans" json:"max_spans"`
-	MaxChildren int    `yaml:"max_children" json:"max_children"`
+	Type        string `yaml:"type,omitempty" json:"type,omitempty"`
+	MinDepth    int    `yaml:"min_depth,omitempty" json:"min_depth,omitempty"`
+	MaxDepth    int    `yaml:"max_depth,omitempty" json:"max_depth,omitempty"`
+	MinSpans    int    `yaml:"min_spans,omitempty" json:"min_spans,omitempty"`
+	MaxSpans    int    `yaml:"max_spans,omitempty" json:"max_spans,omitempty"`
+	MaxChildren int    `yaml:"max_children,omitempty" json:"max_children,omitempty"`
 }
 type Provider struct {
-	Type   string  `yaml:"type" json:"type"`
-	Weight float64 `yaml:"weight" json:"weight"`
+	Type   string  `yaml:"type,omitempty" json:"type,omitempty"`
+	Weight float64 `yaml:"weight,omitempty" json:"weight,omitempty"`
 }
 type Exporter struct {
-	Type        string `yaml:"type" json:"type"`
-	Version     string `yaml:"version" json:"version"`
-	Endpoint    string `yaml:"endpoint" json:"endpoint"`
-	Path        string `yaml:"path" json:"path"`
-	Encoding    string `yaml:"encoding" json:"encoding"`
-	Compression string `yaml:"compression" json:"compression"`
-	TLS         *TLS   `yaml:"tls" json:"tls"`
-	Auth        *Auth  `yaml:"auth" json:"auth"`
+	Type        string `yaml:"type,omitempty" json:"type,omitempty"`
+	Version     string `yaml:"version,omitempty" json:"version,omitempty"`
+	Endpoint    string `yaml:"endpoint,omitempty" json:"endpoint,omitempty"`
+	Path        string `yaml:"path,omitempty" json:"path,omitempty"`
+	Encoding    string `yaml:"encoding,omitempty" json:"encoding,omitempty"`
+	Compression string `yaml:"compression,omitempty" json:"compression,omitempty"`
+	TLS         *TLS   `yaml:"tls,omitempty" json:"tls,omitempty"`
+	Auth        *Auth  `yaml:"auth,omitempty" json:"auth,omitempty"`
 }
 type TLS struct {
-	Enabled            bool   `yaml:"enabled" json:"enabled"`
-	InsecureSkipVerify bool   `yaml:"insecure_skip_verify" json:"insecure_skip_verify"`
-	CAFile             string `yaml:"ca_file" json:"ca_file"`
+	Enabled            bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify,omitempty"`
+	CAFile             string `yaml:"ca_file,omitempty" json:"ca_file,omitempty"`
 }
 type Auth struct {
-	TokenEnv string `yaml:"token_env" json:"token_env"`
+	TokenEnv string `yaml:"token_env,omitempty" json:"token_env,omitempty"`
 	token    string `yaml:"-" json:"-"`
 }
 type Pipeline struct {
-	Name      string   `yaml:"name" json:"name"`
-	Signal    string   `yaml:"signal" json:"signal"`
-	Generator string   `yaml:"generator" json:"generator"`
-	Profile   string   `yaml:"profile" json:"profile"`
-	RateUnit  string   `yaml:"rate_unit" json:"rate_unit"`
-	Workers   *int     `yaml:"workers" json:"workers"`
-	Batch     Batch    `yaml:"batch" json:"batch"`
-	Queue     Queue    `yaml:"queue" json:"queue"`
-	Fanout    Fanout   `yaml:"fanout" json:"fanout"`
-	Exporters []string `yaml:"exporters" json:"exporters"`
+	Name      string   `yaml:"name,omitempty" json:"name,omitempty"`
+	Signal    string   `yaml:"signal,omitempty" json:"signal,omitempty"`
+	Generator string   `yaml:"generator,omitempty" json:"generator,omitempty"`
+	Profile   string   `yaml:"profile,omitempty" json:"profile,omitempty"`
+	RateUnit  string   `yaml:"rate_unit,omitempty" json:"rate_unit,omitempty"`
+	Workers   *int     `yaml:"workers,omitempty" json:"workers,omitempty"`
+	Batch     Batch    `yaml:"batch,omitempty" json:"batch,omitempty"`
+	Queue     Queue    `yaml:"queue,omitempty" json:"queue,omitempty"`
+	Fanout    Fanout   `yaml:"fanout,omitempty" json:"fanout,omitempty"`
+	Exporters []string `yaml:"exporters,omitempty" json:"exporters,omitempty"`
 }
 type Batch struct {
-	MaxItems      int           `yaml:"max_items" json:"max_items"`
-	MaxBytes      string        `yaml:"max_bytes" json:"max_bytes"`
-	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
+	MaxItems      int           `yaml:"max_items,omitempty" json:"max_items,omitempty"`
+	MaxBytes      string        `yaml:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+	FlushInterval time.Duration `yaml:"flush_interval,omitempty" json:"flush_interval,omitempty"`
 }
 type Queue struct {
-	Capacity int    `yaml:"capacity" json:"capacity"`
-	MaxBytes string `yaml:"max_bytes" json:"max_bytes"`
-	Policy   string `yaml:"policy" json:"policy"`
+	Capacity int    `yaml:"capacity,omitempty" json:"capacity,omitempty"`
+	MaxBytes string `yaml:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+	Policy   string `yaml:"policy,omitempty" json:"policy,omitempty"`
 }
 type Fanout struct {
-	Mode               string `yaml:"mode" json:"mode"`
-	SlowExporterPolicy string `yaml:"slow_exporter_policy" json:"slow_exporter_policy"`
+	Mode               string `yaml:"mode,omitempty" json:"mode,omitempty"`
+	SlowExporterPolicy string `yaml:"slow_exporter_policy,omitempty" json:"slow_exporter_policy,omitempty"`
 }
 type Transport struct {
-	Timeout     time.Duration `yaml:"timeout" json:"timeout"`
-	MaxInFlight int           `yaml:"max_in_flight" json:"max_in_flight"`
-	Keepalive   time.Duration `yaml:"keepalive" json:"keepalive"`
-	Retry       Retry         `yaml:"retry" json:"retry"`
+	Timeout     time.Duration `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	MaxInFlight int           `yaml:"max_in_flight,omitempty" json:"max_in_flight,omitempty"`
+	Keepalive   time.Duration `yaml:"keepalive,omitempty" json:"keepalive,omitempty"`
+	Retry       Retry         `yaml:"retry,omitempty" json:"retry,omitempty"`
 }
 type Retry struct {
-	Enabled        bool          `yaml:"enabled" json:"enabled"`
-	MaxAttempts    int           `yaml:"max_attempts" json:"max_attempts"`
-	InitialBackoff time.Duration `yaml:"initial_backoff" json:"initial_backoff"`
-	MaxBackoff     time.Duration `yaml:"max_backoff" json:"max_backoff"`
-	Jitter         float64       `yaml:"jitter" json:"jitter"`
+	Enabled        bool          `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	MaxAttempts    int           `yaml:"max_attempts,omitempty" json:"max_attempts,omitempty"`
+	InitialBackoff time.Duration `yaml:"initial_backoff,omitempty" json:"initial_backoff,omitempty"`
+	MaxBackoff     time.Duration `yaml:"max_backoff,omitempty" json:"max_backoff,omitempty"`
+	Jitter         float64       `yaml:"jitter,omitempty" json:"jitter,omitempty"`
 }
 type Observability struct {
-	Metrics Server  `yaml:"metrics" json:"metrics"`
-	Health  Server  `yaml:"health" json:"health"`
-	Pprof   Server  `yaml:"pprof" json:"pprof"`
-	Logging Logging `yaml:"logging" json:"logging"`
+	Metrics Server  `yaml:"metrics,omitempty" json:"metrics,omitempty"`
+	Health  Server  `yaml:"health,omitempty" json:"health,omitempty"`
+	Pprof   Server  `yaml:"pprof,omitempty" json:"pprof,omitempty"`
+	Logging Logging `yaml:"logging,omitempty" json:"logging,omitempty"`
 }
 type Server struct {
-	Enabled bool   `yaml:"enabled" json:"enabled"`
-	Listen  string `yaml:"listen" json:"listen"`
-	Path    string `yaml:"path" json:"path"`
+	Enabled bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Listen  string `yaml:"listen,omitempty" json:"listen,omitempty"`
+	Path    string `yaml:"path,omitempty" json:"path,omitempty"`
 }
 type Logging struct {
-	Level  string `yaml:"level" json:"level"`
-	Format string `yaml:"format" json:"format"`
+	Level  string `yaml:"level,omitempty" json:"level,omitempty"`
+	Format string `yaml:"format,omitempty" json:"format,omitempty"`
 }
 type Report struct {
-	Enabled  bool          `yaml:"enabled" json:"enabled"`
-	Interval time.Duration `yaml:"interval" json:"interval"`
-	Format   string        `yaml:"format" json:"format"`
-	Output   string        `yaml:"output" json:"output"`
+	Enabled  bool          `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Interval time.Duration `yaml:"interval,omitempty" json:"interval,omitempty"`
+	Format   string        `yaml:"format,omitempty" json:"format,omitempty"`
+	Output   string        `yaml:"output,omitempty" json:"output,omitempty"`
 }

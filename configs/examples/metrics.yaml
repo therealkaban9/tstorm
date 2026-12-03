@@ -1,0 +1,24 @@
+apiVersion: tstorm/v1
+kind: Scenario
+metadata:
+  name: metrics-local
+runtime:
+  duration: 30s
+profiles:
+  local: {type: constant, rate: 100}
+generators:
+  metrics:
+    type: prometheus
+    cardinality: {active_series: 20}
+    metric_types: {counter: 50, gauge: 50}
+exporters:
+  discard: {type: discard}
+pipelines:
+  - name: metrics
+    signal: metrics
+    generator: metrics
+    profile: local
+    rate_unit: samples_per_second
+    batch: {max_items: 100, max_bytes: 64KiB, flush_interval: 100ms}
+    queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+    exporters: [discard]

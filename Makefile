@@ -78,3 +78,7 @@ profile-cpu profile-heap:
 	@test -n "$(PKG)" || { echo 'Set PKG to a single benchmark package'; exit 2; }
 	mkdir -p $(ARTIFACTS)
 	$(GO) test -run='^$$' -bench='$(BENCH)' -o $(ARTIFACTS)/profile.test -outputdir=$(ARTIFACTS) $(if $(filter profile-cpu,$@),-cpuprofile=cpu.pprof,-memprofile=heap.pprof) $(PKG)
+
+.PHONY: schema
+schema:
+	$(GO) run ./internal/config/schemagen > schemas/config.v1.schema.json

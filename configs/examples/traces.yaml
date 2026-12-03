@@ -1,0 +1,25 @@
+apiVersion: tstorm/v1
+kind: Scenario
+metadata:
+  name: traces-local
+runtime:
+  duration: 30s
+profiles:
+  local: {type: constant, rate: 50}
+generators:
+  traces:
+    type: synthetic
+    topology: {type: random_tree, min_depth: 1, max_depth: 3, min_spans: 1, max_spans: 8, max_children: 4}
+    providers:
+      - {type: http, weight: 1}
+exporters:
+  discard: {type: discard}
+pipelines:
+  - name: traces
+    signal: traces
+    generator: traces
+    profile: local
+    rate_unit: traces_per_second
+    batch: {max_items: 100, max_bytes: 64KiB, flush_interval: 100ms}
+    queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+    exporters: [discard]

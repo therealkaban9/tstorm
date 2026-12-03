@@ -218,7 +218,7 @@ func (r *nodeResolver) mapping(node, src *yaml.Node, want reflect.Type, path str
 		} else {
 			for j := 0; j < want.NumField(); j++ {
 				field := want.Field(j)
-				if field.PkgPath == "" && field.Tag.Get("yaml") == key.Value {
+				if field.PkgPath == "" && yamlFieldName(field) == key.Value {
 					fieldType = field.Type
 					break
 				}
