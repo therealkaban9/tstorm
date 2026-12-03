@@ -101,17 +101,24 @@ func Run(ctx context.Context, settings Settings, profile LoadProfile, clock Cloc
 			continue
 		}
 		end := min(elapsed, settings.Duration)
-		count := plannedRecords(profile, previous, end) + carry
-		if count < 0 || math.IsNaN(count) || count >= math.Exp2(64) {
+		records := plannedRecords(profile, previous, end)
+		count := records + carry
+		if records < 0 || math.IsNaN(count) || count >= math.Exp2(64) {
 			return fmt.Errorf("invalid planned record count at %s", end)
 		}
-		whole, remainder := math.Modf(count)
+		whole := math.Floor(max(0, count))
+		// Integral profiles can accumulate a tiny floating-point error across
+		// ticks. Preserve it as signed carry when snapping near an integer.
+		const roundoff = 1e-9
+		if count-whole > 1-roundoff {
+			whole++
+		}
 		planned := uint64(whole)
 		if planned > math.MaxUint64-sequence {
 			return errors.New("scheduler sequence overflow")
 		}
 		offer := int(min(planned, uint64(settings.MaxCatchup)))
-		carry = remainder
+		carry = count - whole
 
 		var admitted int
 		var err error

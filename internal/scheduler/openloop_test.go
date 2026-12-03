@@ -114,3 +114,19 @@ func BenchmarkOpenLoop(b *testing.B) {
 	}
 	b.ReportMetric(10_000*float64(b.N)/b.Elapsed().Seconds(), "planned_records/s")
 }
+
+func TestFractionalScheduleRoundoff(t *testing.T) {
+	clock := &fakeClock{}
+	settings := Settings{Duration: 100 * time.Millisecond, Resolution: 3 * time.Millisecond, MaxCatchup: 100}
+	var planned uint64
+	err := Run(t.Context(), settings, constantRate(1000), clock, func(_ context.Context, batch Batch) (int, error) {
+		// Vary wake-up times so the rate is integrated over unequal intervals.
+		clock.now = clock.now.Add(137 * time.Microsecond)
+		return batch.Count, nil
+	}, func(tick Tick) {
+		planned += tick.Planned
+	})
+	if err != nil || planned != 100 {
+		t.Fatalf("planned = %d, want 100, error = %v", planned, err)
+	}
+}
