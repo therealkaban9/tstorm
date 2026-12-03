@@ -39,8 +39,24 @@ services:
     mem_limit: 256m
     networks: [scrape]
 
+  victoriametrics:
+    profiles: [victoriametrics]
+    image: victoriametrics/victoria-metrics:v1.157.0
+    command:
+      - -storageDataPath=/victoria-metrics-data
+      - -retentionPeriod=1d
+    ports:
+      - "127.0.0.1:${TSTORM_VICTORIAMETRICS_PORT:-8428}:8428"
+    volumes:
+      - victoriametrics-data:/victoria-metrics-data
+    cpus: 1.0
+    mem_limit: 256m
+    networks: [metrics-push]
+
 networks:
   scrape:
+  metrics-push:
 
 volumes:
   prometheus-data:
+  victoriametrics-data:

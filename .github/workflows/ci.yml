@@ -47,3 +47,25 @@ jobs:
         with:
           name: benchmarks
           path: bin/test-results/bench.txt
+
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [prometheus, victoriametrics]
+    env:
+      STORAGE_BACKEND: ${{ matrix.backend }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-go@v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: make "sandbox-${STORAGE_BACKEND}-up"
+      - run: make "test-${STORAGE_BACKEND}"
+      - if: failure()
+        run: docker compose --profile "$STORAGE_BACKEND" logs --no-color
+      - if: always()
+        run: make "sandbox-${STORAGE_BACKEND}-down"

@@ -86,3 +86,17 @@ make sandbox-prometheus-down
 `report: {enabled: true, interval: 1s, output: ./report.json}`. Отчёт содержит
 плановый и фактический темп, максимум очереди, верхние границы перцентилей
 экспорта, пиковое потребление памяти и причину завершения.
+
+## Проверка Remote Write
+
+```sh
+make sandbox-victoriametrics-up
+make test-victoriametrics
+make sandbox-victoriametrics-down
+```
+
+Тест отправляет подготовленные counter, gauge и classic histogram через
+реализацию Remote Write 1.0 и проверяет значения запросами к VictoriaMetrics.
+Порт по умолчанию — `127.0.0.1:8428`. Настройка генерации Remote Write из CLI
+отслеживается отдельно в [плане](plan.md).
+[Спецификация Remote Write 1.0](https://prometheus.io/docs/specs/prw/remote_write_spec/)

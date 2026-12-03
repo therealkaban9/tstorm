@@ -103,3 +103,16 @@ sandbox-prometheus-status:
 
 test-prometheus:
 	TSTORM_PROMETHEUS_URL="$(TSTORM_PROMETHEUS_URL)" $(GO) test -tags=e2e -count=1 -run=TestPrometheusStoresBothScrapeFormats ./internal/sandboxtest
+
+TSTORM_VICTORIAMETRICS_URL ?= http://127.0.0.1:8428
+
+.PHONY: sandbox-victoriametrics-up sandbox-victoriametrics-down test-victoriametrics
+
+sandbox-victoriametrics-up:
+	$(DOCKER) compose --profile victoriametrics up -d
+
+sandbox-victoriametrics-down:
+	$(DOCKER) compose --profile victoriametrics down
+
+test-victoriametrics:
+	TSTORM_VICTORIAMETRICS_URL="$(TSTORM_VICTORIAMETRICS_URL)" $(GO) test -tags=e2e -count=1 -run=TestVictoriaMetricsStoresRemoteWrite ./internal/sandboxtest
