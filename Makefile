@@ -131,3 +131,16 @@ sandbox-tempo-down:
 
 test-tempo:
 	TSTORM_TEMPO_URL="$(TSTORM_TEMPO_URL)" TSTORM_TEMPO_GRPC="$(TSTORM_TEMPO_GRPC)" TSTORM_TEMPO_HTTP="$(TSTORM_TEMPO_HTTP)" $(GO) test -tags=e2e -count=1 -run=TestTempoStoresGeneratedTraces ./internal/sandboxtest
+
+TSTORM_VICTORIALOGS_URL ?= http://127.0.0.1:9428
+
+.PHONY: sandbox-victorialogs-up sandbox-victorialogs-down test-victorialogs
+
+sandbox-victorialogs-up:
+	$(DOCKER) compose --profile victorialogs up -d
+
+sandbox-victorialogs-down:
+	$(DOCKER) compose --profile victorialogs down
+
+test-victorialogs:
+	TSTORM_VICTORIALOGS_URL="$(TSTORM_VICTORIALOGS_URL)" $(GO) test -tags=e2e -count=1 -run=TestVictoriaLogsStoresGeneratedRecords ./internal/sandboxtest

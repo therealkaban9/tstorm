@@ -1,11 +1,14 @@
 package localrun
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -73,9 +76,12 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, fmt.Errorf("local logs run requires one exporter")
 	}
 	dest := cfg.Exporters[p.Exporters[0]]
-	if !slices.Contains([]string{"discard", "stdout", "file"}, dest.Type) ||
-		(dest.Encoding != "" && dest.Encoding != "ndjson") || dest.Compression != "" {
-		return localPlan{}, fmt.Errorf("local logs run supports uncompressed NDJSON with discard, stdout or file")
+	network := dest.Type == "victoria_logs_jsonline"
+	if !network && !slices.Contains([]string{"discard", "stdout", "file"}, dest.Type) {
+		return localPlan{}, fmt.Errorf("run logs supports discard, stdout, file and victoria_logs_jsonline")
+	}
+	if (dest.Encoding != "" && dest.Encoding != "ndjson") || (dest.Compression != "" && (!network || dest.Compression != "gzip")) {
+		return localPlan{}, fmt.Errorf("unsupported log encoding or compression")
 	}
 	if dest.Type == "file" && cfg.Report.Enabled && cfg.Report.Output != "" && sameFile(dest.Path, cfg.Report.Output) {
 		return localPlan{}, fmt.Errorf("log exporter and report must use different files")
@@ -88,7 +94,7 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 	if cfg.Observability.Metrics.Enabled || cfg.Observability.Health.Enabled || cfg.Observability.Pprof.Enabled {
 		return localPlan{}, fmt.Errorf("local logs run does not yet expose observability servers")
 	}
-	if cfg.Runtime.GOMAXPROCS != 0 || cfg.Transport.Retry.Enabled {
+	if cfg.Runtime.GOMAXPROCS != 0 || (cfg.Transport.Retry.Enabled && !network) {
 		return localPlan{}, fmt.Errorf("local logs run does not support process CPU overrides or retries")
 	}
 	weights := make([]logs.StyleWeight, 0, len(g.Styles))
@@ -192,13 +198,13 @@ func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (result
 	if err != nil {
 		return result, err
 	}
-	sink, err := localSink(plan.exporter, stdout)
+	sink, err := openLogSink(plan.exporter, cfg.Transport, stdout)
 	if err != nil {
 		return result, err
 	}
 	writeGate := make(chan struct{}, 1)
 	send := func(ctx context.Context, data []byte, count int) (engine.ExportResult, error) {
-		if plan.exporter.Type != "discard" {
+		if plan.exporter.Type == "stdout" || plan.exporter.Type == "file" {
 			select {
 			case writeGate <- struct{}{}:
 				defer func() { <-writeGate }()
@@ -208,11 +214,15 @@ func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (result
 		}
 		return sink.Send(ctx, data, count)
 	}
+	var retry *exporter.RetryPolicy
+	if p := cfg.Transport.Retry; p.Enabled {
+		retry = &exporter.RetryPolicy{MaxAttempts: p.MaxAttempts, InitialBackoff: p.InitialBackoff, MaxBackoff: p.MaxBackoff, Jitter: p.Jitter, RetryUnknown: p.RetryUnknown}
+	}
 	workers := make([]logWorker, plan.workers)
 	handlers := make([]engine.Handler[scheduler.Batch], plan.workers)
 	for i := range workers {
 		workers[i] = logWorker{
-			styles: plan.styles, service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
+			styles: plan.styles, retry: retry, gzipEnabled: plan.exporter.Compression == "gzip", service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
 			maxBytes: plan.maxBatchBytes, interval: plan.pipeline.Batch.FlushInterval, send: send,
 		}
 		handlers[i] = workers[i].process
@@ -260,7 +270,7 @@ func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (result
 	return result, err
 }
 
-func localSink(spec config.Exporter, stdout io.Writer) (engine.EncodedSink, error) {
+func openLogSink(spec config.Exporter, transport config.Transport, stdout io.Writer) (engine.EncodedSink, error) {
 	switch spec.Type {
 	case "discard":
 		return exporter.Discard{}, nil
@@ -268,12 +278,39 @@ func localSink(spec config.Exporter, stdout io.Writer) (engine.EncodedSink, erro
 		return exporter.NewWriter(stdout), nil
 	case "file":
 		return exporter.NewFile(spec.Path)
+	case "victoria_logs_jsonline":
+		return openVictoriaLogs(spec, transport)
 	default:
 		return nil, fmt.Errorf("unsupported local log exporter")
 	}
 }
 
+func openVictoriaLogs(spec config.Exporter, transport config.Transport) (*exporter.HTTP, error) {
+	headers := make(http.Header)
+	headers.Set("Content-Type", "application/stream+json")
+	headers.Set("VL-Msg-Field", "message")
+	headers.Set("VL-Time-Field", "timestamp")
+	headers.Set("VL-Stream-Fields", "service")
+	if spec.Compression == "gzip" {
+		headers.Set("Content-Encoding", "gzip")
+	}
+	if spec.Auth != nil {
+		headers.Set("Authorization", "Bearer "+spec.Auth.Token())
+	}
+	settings, err := configuredTLS(spec.TLS)
+	if err != nil {
+		return nil, err
+	}
+	return exporter.NewHTTP(exporter.HTTPOptions{Endpoint: spec.Endpoint, Timeout: transport.Timeout, DialTimeout: transport.Timeout,
+		IdleTimeout: max(transport.Keepalive, time.Second), MaxInFlight: transport.MaxInFlight, MaxResponseBytes: 64 << 10,
+		Header: headers, TLSConfig: settings, HTTP2: true})
+}
+
 type logWorker struct {
+	retry                               *exporter.RetryPolicy
+	gzipEnabled                         bool
+	compressor                          *gzip.Writer
+	compressed                          bytes.Buffer
 	styles                              logs.Styles
 	body                                []byte
 	service                             string
@@ -340,10 +377,31 @@ func (w *logWorker) flush(ctx context.Context, payload []byte, count int) error 
 	if count == 0 {
 		return nil
 	}
+	if w.gzipEnabled {
+		w.compressed.Reset()
+		if w.compressor == nil {
+			w.compressor = gzip.NewWriter(&w.compressed)
+		} else {
+			w.compressor.Reset(&w.compressed)
+		}
+		_, writeErr := w.compressor.Write(payload)
+		if err := errors.Join(writeErr, w.compressor.Close()); err != nil {
+			return err
+		}
+		payload = w.compressed.Bytes()
+	}
 	start := time.Now()
-	result, err := w.send(ctx, payload, count)
+	var result engine.ExportResult
+	var err error
+	if w.retry == nil {
+		result, err = w.send(ctx, payload, count)
+		w.attempts++
+	} else {
+		out, sendErr := exporter.ExportWithRetry(ctx, *w.retry, func(ctx context.Context) (engine.ExportResult, error) { return w.send(ctx, payload, count) })
+		result, err = out.Result, sendErr
+		w.attempts += uint64(out.Attempts)
+	}
 	w.latency.Observe(time.Since(start))
-	w.attempts++
 	w.accepted += uint64(result.Accepted)
 	w.unknown += uint64(result.Unknown)
 	w.bytes += uint64(result.Bytes)

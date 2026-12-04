@@ -122,3 +122,15 @@ make sandbox-tempo-down
 
 Команда принимает темп в traces/s и показывает доставку в spans. Тест отправляет
 трейсы через OTLP HTTP и gRPC и извлекает их по trace ID.
+
+## Синтетические логи в VictoriaLogs
+
+```sh
+make sandbox-victorialogs-up
+./bin/tstorm run logs --config configs/examples/logs-victorialogs.yaml --duration 5s
+make test-victorialogs
+make sandbox-victorialogs-down
+```
+
+Экспортёр поддерживает gzip и использует `service` как поле потока. Тест
+проверяет JSON, Nginx и multiline события Python и Java через API запросов.

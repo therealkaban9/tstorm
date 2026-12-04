@@ -68,12 +68,26 @@ services:
     mem_limit: 512m
     networks: [traces]
 
+  victorialogs:
+    profiles: [victorialogs]
+    image: victoriametrics/victoria-logs:v1.54.0
+    command: ["-storageDataPath=/victoria-logs-data", "-retentionPeriod=1d"]
+    ports:
+      - "127.0.0.1:${TSTORM_VICTORIALOGS_PORT:-9428}:9428"
+    volumes:
+      - victorialogs-data:/victoria-logs-data
+    cpus: 1.0
+    mem_limit: 256m
+    networks: [logs]
+
 networks:
   scrape:
   metrics-push:
   traces:
+  logs:
 
 volumes:
   prometheus-data:
   victoriametrics-data:
   tempo-data:
+  victorialogs-data:
