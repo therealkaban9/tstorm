@@ -84,15 +84,15 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 	}
 	dest := cfg.Exporters[p.Exporters[0]]
 	otlp := isOTLPLogExporter(dest.Type)
-	syslogTCP := dest.Type == "syslog_tcp"
-	network := dest.Type == "victoria_logs_jsonline" || otlp || syslogTCP
+	syslog := dest.Type == "syslog_tcp" || dest.Type == "syslog_udp"
+	network := dest.Type == "victoria_logs_jsonline" || otlp || syslog
 	if !network && !slices.Contains([]string{"discard", "stdout", "file"}, dest.Type) {
-		return localPlan{}, fmt.Errorf("run logs supports discard, stdout, file, VictoriaLogs, OTLP and syslog TCP")
+		return localPlan{}, fmt.Errorf("run logs supports discard, stdout, file, VictoriaLogs, OTLP and syslog TCP/UDP")
 	}
 	encoding := "ndjson"
 	if otlp {
 		encoding = "protobuf"
-	} else if syslogTCP {
+	} else if syslog {
 		encoding = "syslog"
 	}
 	gzipAllowed := dest.Type == "victoria_logs_jsonline" || dest.Type == "otlp_grpc"
@@ -103,14 +103,14 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, fmt.Errorf("log exporter and report must use different files")
 	}
 	g := cfg.Generators[p.Generator]
-	if syslogTCP {
+	if syslog {
 		for _, style := range g.Styles {
 			if style.Name != "syslog" {
-				return localPlan{}, fmt.Errorf("syslog_tcp requires the syslog style")
+				return localPlan{}, fmt.Errorf("syslog exporters require the syslog style")
 			}
 		}
 		if g.MessageSize != (config.MessageSize{}) {
-			return localPlan{}, fmt.Errorf("syslog_tcp requires the default message size")
+			return localPlan{}, fmt.Errorf("syslog exporters require the default message size")
 		}
 	}
 	if g.Stacktrace != (config.Stacktrace{}) ||
@@ -292,7 +292,10 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 		workers[i] = logWorker{
 			styles: plan.styles, severities: plan.severities, messageSizer: plan.messageSizer, retry: retry, gzipEnabled: plan.exporter.Compression == "gzip", service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
 			maxBytes: plan.maxBatchBytes, interval: plan.pipeline.Batch.FlushInterval, send: send,
-			syslogTCP: plan.exporter.Type == "syslog_tcp",
+			syslogType: syslogExporter(plan.exporter.Type),
+		}
+		if plan.exporter.Type == "syslog_udp" {
+			workers[i].maxItems = 1
 		}
 		worker := &workers[i]
 		handle := worker.process
@@ -373,6 +376,8 @@ func openLogSink(spec config.Exporter, transport config.Transport, stdout io.Wri
 		return exporter.NewFile(spec.Path)
 	case "syslog_tcp":
 		return exporter.NewSyslogTCP(spec.Endpoint, transport.Timeout, transport.Keepalive, min(workers, transport.MaxInFlight))
+	case "syslog_udp":
+		return exporter.NewSyslogUDP(spec.Endpoint, transport.Timeout, min(workers, transport.MaxInFlight))
 	case "victoria_logs_jsonline":
 		return openVictoriaLogs(spec, transport)
 	default:
@@ -401,8 +406,17 @@ func openVictoriaLogs(spec config.Exporter, transport config.Transport) (*export
 		Header: headers, TLSConfig: settings, HTTP2: true})
 }
 
+func syslogExporter(kind string) string {
+	switch kind {
+	case "syslog_tcp", "syslog_udp":
+		return kind
+	default:
+		return ""
+	}
+}
+
 type logWorker struct {
-	syslogTCP                                     bool
+	syslogType                                    string
 	messageSizer                                  logs.MessageSizer
 	severities                                    logs.Styles
 	retry                                         *exporter.RetryPolicy
@@ -463,10 +477,16 @@ func (w *logWorker) process(ctx context.Context, job scheduler.Batch) error {
 }
 
 func (w *logWorker) appendRecord(sequence uint64, stamp time.Time) ([]byte, error) {
-	if !w.syslogTCP {
+	if w.syslogType == "" {
 		return logs.AppendNDJSON(w.buffer, w.record(sequence, stamp), w.maxBytes-1)
 	}
 	w.body = logs.AppendBody(w.body[:0], "syslog", w.baseRecord(sequence, stamp))
+	if w.syslogType == "syslog_udp" {
+		if len(w.body) > min(w.maxBytes, exporter.SyslogMaxDatagram) {
+			return w.buffer, fmt.Errorf("generated syslog message exceeds datagram limit")
+		}
+		return append(w.buffer, w.body...), nil
+	}
 	var prefix [24]byte
 	frame := strconv.AppendInt(prefix[:0], int64(len(w.body)), 10)
 	if len(frame)+1+len(w.body) > w.maxBytes {

@@ -49,3 +49,16 @@ func (w *notifyingWriter) Write(payload []byte) (int, error) {
 	close(w.started)
 	return w.Conn.Write(payload)
 }
+
+func TestSyslogUDPRejectsInvalidDatagrams(t *testing.T) {
+	sink, err := NewSyslogUDP("127.0.0.1:1514", time.Second, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []struct{ size, records int }{{1, 2}, {SyslogMaxDatagram + 1, 1}} {
+		result, err := sink.Send(t.Context(), make([]byte, spec.size), spec.records)
+		if err == nil || result.Rejected != spec.records || result.Bytes != 0 {
+			t.Fatalf("invalid datagram result=%+v err=%v", result, err)
+		}
+	}
+}

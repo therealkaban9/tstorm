@@ -272,3 +272,8 @@ plain TCP syslog не подтверждает их приём приложен�
 темпа используйте `generated_rate` в записях/с и `export_attempt_rate`
 в попытках отправки батча/с.
 [RFC 6587](https://www.rfc-editor.org/rfc/rfc6587.html)
+
+Для UDP замените `type: syslog_tcp` на `type: syslog_udp` и укажите адрес
+UDP-приёмника. Одна датаграмма содержит одно сообщение, ограниченное 480
+байтами для совместимости с минимальным размером приёмника IPv4.
+[RFC 5426](https://www.rfc-editor.org/rfc/rfc5426.html)

@@ -24,21 +24,7 @@ func TestSyslogTCPFramesAndConnectionReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = listener.Close() }()
-	input, err := os.ReadFile("../../configs/examples/logs.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := config.Load(bytes.NewReader(input), func(string) (string, bool) { return "", false }, config.Overrides{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Runtime.Duration = 100 * time.Millisecond
-	cfg.Runtime.Workers = 1
-	cfg.Exporters["discard"] = config.Exporter{Type: "syslog_tcp", Encoding: "syslog", Endpoint: listener.Addr().String()}
-	generator := cfg.Generators["logs"]
-	generator.Styles = []config.Style{{Name: "syslog", Weight: 1}}
-	generator.Severity = map[string]float64{"warn": 1}
-	cfg.Generators["logs"] = generator
+	cfg := syslogScenario(t, "tcp", listener.Addr().String())
 
 	type reception struct {
 		count int
@@ -92,4 +78,48 @@ func TestSyslogTCPFramesAndConnectionReuse(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("receiver did not finish")
 	}
+}
+
+func TestSyslogUDPOneMessagePerDatagram(t *testing.T) {
+	receiver, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = receiver.Close() }()
+	cfg := syslogScenario(t, "udp", receiver.LocalAddr().String())
+	report, err := RunLogs(t.Context(), cfg, io.Discard)
+	if err != nil || report.Scheduled < 2 || report.Unknown != report.Scheduled || report.ExportAttempts != report.Scheduled {
+		t.Fatalf("report=%+v err=%v", report, err)
+	}
+	if err := receiver.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var packet [481]byte
+	for range report.Scheduled {
+		n, _, err := receiver.ReadFrom(packet[:])
+		if err != nil || n > 480 || !bytes.HasPrefix(packet[:n], []byte("<12>1 ")) || bytes.Count(packet[:n], []byte("<12>1 ")) != 1 {
+			t.Fatalf("invalid datagram %q: %v", packet[:n], err)
+		}
+	}
+}
+
+func syslogScenario(t *testing.T, network, address string) config.Scenario {
+	t.Helper()
+	input, err := os.ReadFile("../../configs/examples/logs.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(bytes.NewReader(input), func(string) (string, bool) { return "", false }, config.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Runtime.Duration = 100 * time.Millisecond
+	cfg.Runtime.Workers = 1
+	cfg.Exporters["discard"] = config.Exporter{Type: "syslog_" + network, Encoding: "syslog", Endpoint: address}
+	generator := cfg.Generators["logs"]
+	generator.Styles = []config.Style{{Name: "syslog", Weight: 1}}
+	generator.Severity = map[string]float64{"warn": 1}
+	cfg.Generators["logs"] = generator
+
+	return cfg
 }

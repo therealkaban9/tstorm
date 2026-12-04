@@ -11,23 +11,35 @@ import (
 	"tstorm/internal/engine"
 )
 
+// SyslogMaxDatagram is the interoperable IPv4 message size from RFC 5426.
+const SyslogMaxDatagram = 480
+
 type syslogConnection struct{ net.Conn }
 
-// SyslogTCP sends pre-framed records over a bounded pool of TCP connections.
-type SyslogTCP struct {
+// Syslog sends messages over a bounded pool of sockets.
+type Syslog struct {
 	address string
+	network string
 	timeout time.Duration
 	dialer  net.Dialer
 	slots   chan *syslogConnection
 	owners  []syslogConnection
 }
 
-func NewSyslogTCP(address string, timeout, keepalive time.Duration, concurrency int) (*SyslogTCP, error) {
+func NewSyslogTCP(address string, timeout, keepalive time.Duration, concurrency int) (*Syslog, error) {
+	return newSyslog("tcp", address, timeout, keepalive, concurrency)
+}
+
+func NewSyslogUDP(address string, timeout time.Duration, concurrency int) (*Syslog, error) {
+	return newSyslog("udp", address, timeout, 0, concurrency)
+}
+
+func newSyslog(network, address string, timeout, keepalive time.Duration, concurrency int) (*Syslog, error) {
 	if _, _, err := net.SplitHostPort(address); err != nil || timeout <= 0 || concurrency <= 0 {
-		return nil, fmt.Errorf("invalid syslog TCP endpoint or limits")
+		return nil, fmt.Errorf("invalid syslog socket endpoint or limits")
 	}
-	sink := &SyslogTCP{
-		address: address, timeout: timeout,
+	sink := &Syslog{
+		address: address, network: network, timeout: timeout,
 		dialer: net.Dialer{Timeout: timeout, KeepAlive: keepalive},
 		slots:  make(chan *syslogConnection, concurrency), owners: make([]syslogConnection, concurrency),
 	}
@@ -37,9 +49,12 @@ func NewSyslogTCP(address string, timeout, keepalive time.Duration, concurrency 
 	return sink, nil
 }
 
-func (s *SyslogTCP) Send(ctx context.Context, payload []byte, count int) (engine.ExportResult, error) {
+func (s *Syslog) Send(ctx context.Context, payload []byte, count int) (engine.ExportResult, error) {
 	if count <= 0 || len(payload) == 0 {
 		return engine.ExportResult{}, fmt.Errorf("syslog export requires a nonempty frame batch")
+	}
+	if s.network == "udp" && (count != 1 || len(payload) > SyslogMaxDatagram) {
+		return engine.ExportResult{Rejected: count}, fmt.Errorf("syslog UDP requires one message of at most %d bytes", SyslogMaxDatagram)
 	}
 	deadline := time.Now().Add(s.timeout)
 	if callerDeadline, ok := ctx.Deadline(); ok && callerDeadline.Before(deadline) {
@@ -68,10 +83,10 @@ func (s *SyslogTCP) Send(ctx context.Context, payload []byte, count int) (engine
 	}
 	if slot.Conn == nil {
 		dialContext, cancel := context.WithDeadline(ctx, deadline)
-		conn, err := s.dialer.DialContext(dialContext, "tcp", s.address)
+		conn, err := s.dialer.DialContext(dialContext, s.network, s.address)
 		cancel()
 		if err != nil {
-			return engine.ExportResult{}, fmt.Errorf("dial syslog TCP receiver: %w", err)
+			return engine.ExportResult{}, fmt.Errorf("dial syslog receiver: %w", err)
 		}
 		slot.Conn = conn
 	}
@@ -100,13 +115,13 @@ func (s *SyslogTCP) Send(ctx context.Context, payload []byte, count int) (engine
 	if err != nil {
 		closeErr := slot.Close()
 		slot.Conn = nil
-		return result, errors.Join(fmt.Errorf("write syslog TCP batch: %w", err), ctx.Err(), closeErr)
+		return result, errors.Join(fmt.Errorf("write syslog batch: %w", err), ctx.Err(), closeErr)
 	}
 	return result, nil
 }
 
 // Close releases every connection after the owning workers have drained.
-func (s *SyslogTCP) Close(context.Context) error {
+func (s *Syslog) Close(context.Context) error {
 	var failures []error
 	for i := range s.owners {
 		slot := &s.owners[i]
