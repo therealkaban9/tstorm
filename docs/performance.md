@@ -37,3 +37,39 @@ go test -tags=integration -run='^$' \
 CPU и heap профили снимаются отдельным прогоном через `make profile-cpu` и
 `make profile-heap` с указанием `PKG`, `BENCH` и, для сетевых случаев,
 `BENCH_TAGS=integration`.
+
+## 90 секунд JSON → discard
+
+Тот же Mac и Go 1.27.4. Цель 100 000 записей/с, четыре воркера и
+`GOMAXPROCS=4`, seed 42. Использован `configs/examples/logs.yaml` с
+добавленными секциями self-metrics и health.
+
+```yaml
+observability:
+  metrics: {enabled: true, listen: "127.0.0.1:39193"}
+  health: {enabled: true}
+```
+
+```sh
+go build -trimpath -o /tmp/tstorm-soak ./cmd/tstorm
+GOMAXPROCS=4 /tmp/tstorm-soak run logs --config soak.yaml \
+  --duration 90s --rate 100000 --workers 4 --seed 42 2>soak.stderr
+sed -n '/^{/p' soak.stderr | jq .
+```
+
+| Показатель | Значение |
+| --- | ---: |
+| Запланировано | 9 000 000 |
+| Обработано | 8 873 305 |
+| Фактическая скорость | 98 592 записей/с |
+| Пропущено при планировании | 126 695 (1,41%) |
+| Вытеснено / осталось в очереди | 0 / 0 |
+| Пиковая занятость очереди | 64 000 байт |
+| Максимальный lag планировщика | 10,88 мс |
+| Пиковый RSS по отчёту | 15 695 872 байт |
+| Пиковый Go heap по отчёту | 2 003 856 байт |
+| Горутин по self-metrics, максимум из 29 scrape | 22 |
+
+Self-metrics читались по loopback примерно каждые три секунды. Более высокий
+пик горутин в scrape учитывает обработку самого HTTP-запроса, а пиковый RSS
+получен из отчёта процесса. Это одиночный прогон без сетевого экспортёра.
