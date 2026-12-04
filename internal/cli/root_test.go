@@ -43,3 +43,20 @@ func assertOutput(t *testing.T, stream, got, want string) {
 		t.Errorf("%s = %q, want substring %q", stream, got, want)
 	}
 }
+
+func TestPreviewAndOfflineBenchmark(t *testing.T) {
+	cases := []struct {
+		args     []string
+		contains string
+	}{
+		{[]string{"inspect", "payload", "--config", "../../configs/examples/logs-victorialogs.yaml", "--count", "2"}, "\"sequence\":1"},
+		{[]string{"benchmark", "metrics", "--config", "../../configs/examples/remote-write.yaml", "--duration", "10ms"}, "\"accepted_samples\":1"},
+		{[]string{"list", "span-providers"}, "postgresql"},
+	}
+	for _, tc := range cases {
+		var stdout, stderr bytes.Buffer
+		if code := Run(t.Context(), tc.args, &stdout, &stderr, BuildInfo{Version: "test"}); code != 0 || !strings.Contains(stdout.String(), tc.contains) {
+			t.Fatalf("run %v: code=%d stdout=%s stderr=%s", tc.args, code, &stdout, &stderr)
+		}
+	}
+}

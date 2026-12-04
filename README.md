@@ -157,3 +157,15 @@ make sandbox-collector-down
 Collector принимает OTLP HTTP на `4318` и OTLP gRPC на `4317`. Проверка читает
 метрики из VictoriaMetrics, логи из VictoriaLogs и трейсы по ID из Tempo.
 Прямые OTLP-порты Tempo на хосте — `14318` и `14317`.
+
+## Инспекция и benchmark CLI
+
+```sh
+./bin/tstorm list exporters
+./bin/tstorm list span-providers
+./bin/tstorm inspect payload --config configs/examples/logs.yaml --count 3
+./bin/tstorm benchmark pipeline --config configs/examples/mixed.yaml --duration 1s
+```
+
+Команда benchmark сохраняет заданный профиль нагрузки и использует discard
+для всех выбранных pipeline. Для микробенчмарков используйте `make bench`.

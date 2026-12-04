@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"tstorm/internal/config"
+	"tstorm/internal/localrun"
 )
 
 type configFlags struct {
@@ -136,6 +137,19 @@ func newInspectCommands(f *configFlags) *cobra.Command {
 			},
 		},
 	)
+	var count int
+	payload := &cobra.Command{
+		Use: "payload", Short: "Preview deterministic synthetic records without exporting", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := f.load(cmd)
+			if err != nil {
+				return err
+			}
+			return localrun.Preview(cmd.Context(), cfg, count, cmd.OutOrStdout())
+		},
+	}
+	payload.Flags().IntVar(&count, "count", 1, "Number of records to preview")
+	group.AddCommand(payload)
 	return group
 }
 

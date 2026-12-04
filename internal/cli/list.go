@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"tstorm/internal/localrun"
 	"tstorm/internal/profile"
 	"tstorm/internal/telemetry/logs"
 )
@@ -37,6 +38,30 @@ func newListCommands() *cobra.Command {
 			return nil
 		},
 	})
+
+	for _, item := range []struct {
+		name   string
+		values []string
+	}{
+		{"generators", []string{"logs", "metrics", "traces"}},
+		{"exporters", []string{"discard", "file", "otlp_grpc", "otlp_http", "prometheus_remote_write", "scrape", "stdout", "victoria_logs_jsonline"}},
+		{"encoders", []string{"ndjson", "openmetrics_text", "otlp_protobuf", "prometheus_remote_write", "prometheus_text"}},
+		{"metric-types", []string{"counter", "gauge", "histogram", "summary"}},
+		{"span-providers", localrun.SpanProviders()},
+		{"distributions", []string{"uniform"}},
+	} {
+		group.AddCommand(&cobra.Command{
+			Use: item.name, Short: "List supported " + item.name, Args: cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				for _, name := range item.values {
+					if _, err := fmt.Fprintln(cmd.OutOrStdout(), name); err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+		})
+	}
 
 	return group
 }

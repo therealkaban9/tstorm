@@ -6,9 +6,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	metricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
@@ -40,6 +42,9 @@ var traceOperations = map[string]traces.Operation{
 	"redis":      {Service: "redis", Name: "GET order"},
 	"kafka":      {Service: "kafka", Name: "publish orders"},
 }
+
+// SpanProviders lists synthetic operation providers recognized by the trace runner.
+func SpanProviders() []string { return slices.Sorted(maps.Keys(traceOperations)) }
 
 func makeTracePlan(cfg config.Scenario) (tracePlan, error) {
 	if err := config.Validate(cfg); err != nil {
