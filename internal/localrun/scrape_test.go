@@ -123,3 +123,49 @@ func TestMetricLabelDomains(t *testing.T) {
 		t.Fatal("configured more series than label domain permits")
 	}
 }
+
+func TestMetricChurnRotatesBoundedCatalog(t *testing.T) {
+	data, err := os.ReadFile("../../configs/examples/scrape.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(bytes.NewReader(data), func(string) (string, bool) { return "", false }, config.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generator := cfg.Generators["metrics"]
+	generator.Cardinality = config.Cardinality{ActiveSeries: 2, ChurnPerSecond: 100}
+	generator.MetricTypes = map[string]float64{"counter": 1}
+	cfg.Generators["metrics"] = generator
+	plan, err := makeScrapePlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var handler metrics.ScrapeHandler
+	for _, test := range []struct {
+		updates, rotations uint64
+		want               []string
+	}{
+		{0, 0, []string{`generation="0",series="0"} 0`, `generation="0",series="1"} 0`}},
+		{2, 1, []string{`generation="1",series="0"} 0`, `generation="0",series="1"} 1`}},
+		{4, 1, []string{`generation="1",series="0"} 1`, `generation="0",series="1"} 2`}},
+		{4, 5, []string{`generation="3",series="0"} 0`, `generation="2",series="1"} 0`}},
+	} {
+		if err := plan.rotate(test.updates, test.rotations); err != nil {
+			t.Fatal(err)
+		}
+		if err := plan.publish(&handler, test.updates); err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		for _, want := range test.want {
+			if !strings.Contains(response.Body.String(), want) {
+				t.Fatalf("want %q, got %s", want, response.Body)
+			}
+		}
+		if strings.Count(response.Body.String(), "generation=") != 2 {
+			t.Fatalf("retired series survived: %s", response.Body)
+		}
+	}
+}

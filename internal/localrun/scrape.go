@@ -18,15 +18,17 @@ import (
 )
 
 type scrapePlan struct {
-	families  []metrics.FamilySnapshot
-	profile   scheduler.Integrator
-	counter   metrics.Counter
-	gauge     metrics.Gauge
-	histogram metrics.Histogram
-	summary   metrics.Summary
-	series    uint64
-	limit     int64
-	target    config.Exporter
+	families   []metrics.FamilySnapshot
+	profile    scheduler.Integrator
+	counter    metrics.Counter
+	gauge      metrics.Gauge
+	histogram  metrics.Histogram
+	summary    metrics.Summary
+	series     uint64
+	limit      int64
+	churnRate  float64
+	churnState []churnSlot
+	target     config.Exporter
 }
 
 func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
@@ -75,7 +77,7 @@ func makeScalarCatalog(cfg config.Scenario, p config.Pipeline) (scrapePlan, erro
 
 func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bool) (scrapePlan, error) {
 	g := cfg.Generators[p.Generator]
-	if len(g.Presets) != 0 || g.Cardinality.ChurnPerSecond != 0 || g.ExemplarRatio != 0 {
+	if len(g.Presets) != 0 || (!allowComposite && g.Cardinality.ChurnPerSecond != 0) || g.ExemplarRatio != 0 {
 		return scrapePlan{}, fmt.Errorf("metrics mode supports a fixed series catalog")
 	}
 	series := g.Cardinality.ActiveSeries
@@ -134,6 +136,12 @@ func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bo
 	if total <= 0 || math.IsInf(total, 0) {
 		return scrapePlan{}, fmt.Errorf("combined metric weight must be positive and finite")
 	}
+	churnRate := g.Cardinality.ChurnPerSecond
+	if churnRate > 0 {
+		if _, exists := g.Labels["generation"]; exists {
+			return scrapePlan{}, fmt.Errorf("generation label is reserved for churn")
+		}
+	}
 	labelNames := slices.Sorted(maps.Keys(g.Labels))
 	labelCapacity := series
 	bytesPerSample := int64(64)
@@ -148,6 +156,9 @@ func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bo
 			}
 			bytesPerSample += int64(len(name) + 4 + len(strconv.Itoa(cardinality-1)))
 		}
+	}
+	if churnRate > 0 {
+		bytesPerSample += 34
 	}
 	var cumulative float64
 	var assigned int
@@ -175,7 +186,10 @@ func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bo
 	if err != nil {
 		return scrapePlan{}, err
 	}
-	plan := scrapePlan{counter: counter, gauge: gauge, series: uint64(series), limit: limit}
+	plan := scrapePlan{counter: counter, gauge: gauge, series: uint64(series), limit: limit, churnRate: churnRate}
+	if churnRate > 0 {
+		plan.churnState = make([]churnSlot, series)
+	}
 	if allowComposite && (specs[2].count > 0 || specs[3].count > 0) {
 		observations, err := metrics.NewObservations([]float64{0.002, 0.004, 0.012, 0.018, 0.050, 0.270, 0.600})
 		if err != nil {
@@ -191,6 +205,9 @@ func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bo
 		}
 	}
 	labels := make([]metrics.Label, max(1, len(labelNames)))
+	if churnRate > 0 {
+		labels = append(labels, metrics.Label{Name: "generation", Value: "0"})
+	}
 	for _, spec := range specs {
 		if spec.count == 0 {
 			continue
@@ -226,9 +243,9 @@ func (p scrapePlan) publish(handler snapshotPublisher, updates uint64) error {
 	var index uint64
 	for _, family := range p.families {
 		for i := range family.Points {
-			ordinal := updates / p.series
-			if index < updates%p.series {
-				ordinal++
+			ordinal := p.ordinal(updates, index)
+			if p.churnRate > 0 {
+				ordinal -= p.churnState[index].baseUpdates
 			}
 			point := &family.Points[i]
 			switch family.Family.Kind {
@@ -307,7 +324,7 @@ func (plan scrapePlan) refresh(ctx context.Context, refresh time.Duration, publi
 	ticker := time.NewTicker(refresh)
 	defer ticker.Stop()
 	var previous time.Duration
-	var updates uint64
+	var updates, rotations uint64
 	var carry float64
 	for {
 		select {
@@ -328,7 +345,21 @@ func (plan scrapePlan) refresh(ctx context.Context, refresh time.Duration, publi
 			updates += uint64(whole)
 			carry = remainder
 			previous = elapsed
-			if whole > 0 {
+			currentRotations := rotations
+			if plan.churnRate > 0 {
+				changes := elapsed.Seconds() * plan.churnRate
+				if changes >= math.Exp2(64) {
+					return fmt.Errorf("metric churn exceeds sequence limit")
+				}
+				currentRotations = uint64(changes)
+				if currentRotations > rotations {
+					if err := plan.rotate(updates, currentRotations); err != nil {
+						return err
+					}
+				}
+			}
+			if whole > 0 || currentRotations > rotations {
+				rotations = currentRotations
 				if err := plan.publish(publisher, updates); err != nil {
 					return err
 				}
