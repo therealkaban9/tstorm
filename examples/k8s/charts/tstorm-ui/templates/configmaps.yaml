@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-settings
+  namespace: {{ .Release.Namespace | quote }}
+data:
+  allowed-endpoints: {{ join "," .Values.allowedEndpoints | quote }}
+  zones: {{ join "," .Values.zones | quote }}
+{{- if not .Values.scenarioConfigMap }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-scenarios
+  namespace: {{ .Release.Namespace | quote }}
+data:
+  traces.yaml: |
+{{ .Files.Get "scenarios/traces.yaml" | indent 4 }}
+{{- end }}

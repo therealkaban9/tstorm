@@ -1,0 +1,22 @@
+apiVersion: tstorm/v1
+kind: Scenario
+metadata:
+  name: traces-smoke
+runtime:
+  duration: 60s
+  workers: 4
+profiles:
+  steady: {type: constant, rate: 1000}
+generators:
+  traces: {type: synthetic}
+exporters:
+  discard: {type: discard}
+pipelines:
+  - name: traces
+    signal: traces
+    generator: traces
+    profile: steady
+    rate_unit: traces_per_second
+    batch: {max_items: 64, max_bytes: 256KiB, flush_interval: 10ms}
+    queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+    exporters: [discard]

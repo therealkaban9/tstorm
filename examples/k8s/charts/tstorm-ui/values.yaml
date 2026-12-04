@@ -1,0 +1,35 @@
+# Use a tstorm image that the cluster can pull.
+image: ""
+# Reuses image when empty.
+runnerImage: ""
+# Kubernetes image-pull secret references shared by the UI and runner.
+imagePullSecrets: []
+
+# kubernetes, in-process, or both
+mode: kubernetes
+zones: []
+nodeWorkload: ""
+allowedEndpoints: []
+
+auth:
+  existingSecret: tstorm-ui
+  tokenKey: token
+
+# An existing ConfigMap with .yaml scenario keys. The chart bundles a smoke scenario when empty.
+scenarioConfigMap: ""
+
+prometheus:
+  url: ""
+  existingSecret: ""
+  tokenKey: token
+  podMonitor:
+    enabled: false
+    labels: {}
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 128Mi
+  limits:
+    cpu: "2"
+    memory: 512Mi

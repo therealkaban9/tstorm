@@ -25,6 +25,30 @@ For a fresh Kubernetes install that runs exclusively in-process, use [the in-pro
 
 ## Kubernetes
 
+### Helm
+
+Use the [README installation commands](../README.md#kubernetes-setup) to install the [example chart](../examples/k8s/charts/tstorm-ui) in a dedicated namespace. Use one Jobs-enabled workbench per namespace because runners use the `tstorm-runner` service account and the UI lists Jobs in its namespace.
+
+| Value | Behavior |
+| --- | --- |
+| `image`, `runnerImage` | Full image references. The runner defaults to the UI image. |
+| `auth.existingSecret`, `auth.tokenKey` | Name and key of the access token Secret. Defaults to `tstorm-ui` and `token`. |
+| `mode` | `kubernetes` launches Jobs, `in-process` runs within the UI pod without Job RBAC, and `both` offers a choice in the UI. |
+| `zones`, `nodeWorkload` | Node zone labels and an optional workload selector with a matching `NoSchedule` toleration. |
+| `scenarioConfigMap`, `allowedEndpoints` | An optional ConfigMap of scenario YAML files and a list of exact exporter endpoints. The default smoke scenario uses discard. |
+| `prometheus.url`, `prometheus.existingSecret` | Prometheus API URL and optional bearer token Secret. The token defaults to the `token` key. |
+| `prometheus.podMonitor.enabled` | Creates a PodMonitor for Job runners. Enable it when the cluster has the Prometheus Operator CRD and configure `prometheus.podMonitor.labels` if needed for discovery. |
+
+For zonal Jobs and in-process runs in the same UI, customize the node labels in [values-zonal.yaml](../examples/k8s/charts/tstorm-ui/values-zonal.yaml), then install with those values.
+
+```sh
+helm upgrade --install tstorm-ui ./examples/k8s/charts/tstorm-ui \
+  --namespace tstorm-load --set-string image="$TSTORM_IMAGE" \
+  -f examples/k8s/charts/tstorm-ui/values-zonal.yaml --wait
+```
+
+### Plain manifests
+
 The [example manifests](../examples/k8s/ui) include a namespace, service accounts, namespaced RBAC, ConfigMaps, a resource quota, a Deployment, and a ClusterIP Service. The UI service account can create and read Jobs, delete Jobs during cleanup of a partially submitted zonal run, list pods, and read pod logs in `tstorm-load`. Runner pods use a separate service account with token mounting disabled.
 
 1. Publish the tstorm image and replace both `tstorm:ui-example` values in `deployment.yaml` with that image. Set the Prometheus URL in the Deployment or remove the `--prometheus` flag and its value to deploy without charts.

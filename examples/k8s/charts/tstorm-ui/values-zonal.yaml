@@ -1,0 +1,3 @@
+# Match the node labels topology.kubernetes.io/zone in your cluster.
+mode: both
+zones: [PA2, ME1, GZ1]

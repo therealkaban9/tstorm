@@ -13,6 +13,31 @@ make build
 
 This sends synthetic logs to a local discard sink and reports the result on stderr.
 
+## Web UI
+
+```sh
+make build
+./bin/tstorm serve ui --local --scenarios configs/examples
+```
+
+Open `http://127.0.0.1:8080` to select or paste a YAML scenario, validate it, and run it inside the UI process. The workbench shows run status, logs, and load and resource charts. [Web UI guide](docs/ui.md)
+
+## Kubernetes setup
+
+Install the example Helm chart with a tstorm image your cluster can pull. The default mode launches Kubernetes Jobs from the UI.
+
+```sh
+TSTORM_IMAGE=registry.example.com/tstorm:your-tag
+kubectl create namespace tstorm-load
+TSTORM_UI_ACCESS_TOKEN="$(openssl rand -hex 32)"
+kubectl -n tstorm-load create secret generic tstorm-ui --from-literal=token="$TSTORM_UI_ACCESS_TOKEN"
+helm upgrade --install tstorm-ui ./examples/k8s/charts/tstorm-ui \
+  --namespace tstorm-load --set-string image="$TSTORM_IMAGE" --wait
+kubectl -n tstorm-load port-forward svc/tstorm-ui 8080:8080
+```
+
+Open `http://127.0.0.1:8080`, connect with the token, and select the bundled `traces` scenario. Set `mode=in-process` to run inside the UI pod or use the zonal values example to enable both modes and launch one Job per zone. [Helm chart](examples/k8s/charts/tstorm-ui) · [Zonal values](examples/k8s/charts/tstorm-ui/values-zonal.yaml) · [Plain Kubernetes manifests](examples/k8s/ui)
+
 ## Scenario as code
 
 Save this as `scenario.yaml`. It schedules JSON logs at 1,000 records/s for five seconds and bounds the queue by item count and bytes.
