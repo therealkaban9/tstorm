@@ -73,7 +73,8 @@ func RunLifecycle[T any](ctx context.Context, queue *Queue[T], handlers []Handle
 	if shutdown.TimedOut {
 		drainErr = fmt.Errorf("pipeline drain: %w", drainCtx.Err())
 	}
-	if workerErr != nil && errors.Is(scheduleErr, workerErr) {
+	if workerErr != nil && (errors.Is(scheduleErr, workerErr) ||
+		(errors.Is(scheduleErr, context.Canceled) && errors.Is(context.Cause(scheduleCtx), workerErr))) {
 		scheduleErr = nil
 	}
 	err = errors.Join(scheduleErr, workerErr, flushErr, closeErr, drainErr)

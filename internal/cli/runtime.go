@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"runtime"
 	"runtime/debug"
 
@@ -29,7 +30,14 @@ func withRunServices(cmd *cobra.Command, cfg config.Scenario, run func(*cobra.Co
 	}
 	names := make([]observability.PipelineName, 0, len(cfg.Pipelines))
 	for _, p := range cfg.Pipelines {
-		names = append(names, observability.PipelineName{Name: p.Name, Signal: p.Signal})
+		name := observability.PipelineName{Name: p.Name, Signal: p.Signal}
+		if p.Signal == "traces" && len(p.Exporters) == 1 {
+			target := cfg.Exporters[p.Exporters[0]].Type
+			if target == "otlp_http" || target == "otlp_grpc" {
+				name.Exporter, name.Protocol = p.Exporters[0], target
+			}
+		}
+		names = append(names, name)
 	}
 	registry := observability.NewRegistry(names)
 	parent := cmd.Context()
@@ -42,7 +50,7 @@ func withRunServices(cmd *cobra.Command, cfg config.Scenario, run func(*cobra.Co
 		defer cancel()
 		err = errors.Join(err, servers.Close(shutdown))
 	}()
-	if cfg.Observability.Metrics.Enabled {
+	if cfg.Observability.Metrics.Enabled || cfg.Runtime.TraceProgress > 0 {
 		cmd.SetContext(registry.Attach(parent))
 		defer cmd.SetContext(parent)
 	}
@@ -56,6 +64,12 @@ func withRunServices(cmd *cobra.Command, cfg config.Scenario, run func(*cobra.Co
 		handler = slog.NewJSONHandler(cmd.ErrOrStderr(), options)
 	}
 	logger := slog.New(handler)
+	if runID := os.Getenv("TSTORM_TRACE_RUN_ID"); runID != "" {
+		logger = logger.With("run_id", runID)
+	}
+	if cfg.Runtime.TraceProgress > 0 {
+		cmd.SetContext(localrun.WithTraceLogger(cmd.Context(), logger))
+	}
 	if len(cfg.Pipelines) == 1 && cfg.Pipelines[0].Signal == "traces" {
 		pipeline := cfg.Pipelines[0]
 		workers := cfg.Runtime.Workers

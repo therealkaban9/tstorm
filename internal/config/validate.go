@@ -27,6 +27,8 @@ func Validate(cfg Scenario) error {
 		return invalid("runtime", "duration and shutdown_timeout must be positive")
 	case cfg.Runtime.Workers <= 0 || cfg.Runtime.GOMAXPROCS < 0:
 		return invalid("runtime", "workers must be positive and gomaxprocs nonnegative")
+	case cfg.Runtime.TraceReplicas < 0 || cfg.Runtime.TraceProgress < 0:
+		return invalid("runtime", "trace replica count and progress interval must be nonnegative")
 	case cfg.Runtime.Limits.MaxActiveSeries <= 0:
 		return invalid("runtime.limits.max_active_series", "must be positive")
 	case cfg.Scheduler.Resolution <= 0 || cfg.Scheduler.MaxCatchupBurst <= 0:
@@ -45,6 +47,15 @@ func Validate(cfg Scenario) error {
 		return invalid("observability.logging.format", "expected text or json")
 	case cfg.Report.Enabled && (cfg.Report.Interval <= 0 || cfg.Report.Format != "json"):
 		return invalid("report", "enabled reports require a positive interval and json format")
+	}
+	checks := cfg.Runtime.TraceChecks
+	for _, ratio := range []*float64{checks.MaxDroppedRatio, checks.MaxUnconfirmedRatio} {
+		if ratio != nil && !probability(*ratio) {
+			return invalid("runtime.trace_checks", "ratios must be in [0,1]")
+		}
+	}
+	if checks.MinGeneratedRate != nil && !nonnegative(*checks.MinGeneratedRate) {
+		return invalid("runtime.trace_checks", "minimum generated rate must be finite and nonnegative")
 	}
 	if err := validateLimits(cfg.Runtime.Limits); err != nil {
 		return err

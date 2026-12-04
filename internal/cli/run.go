@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -83,9 +84,10 @@ func newRunCommand(f *configFlags, signal, description, unit string, check func(
 					Message  string    `json:"msg"`
 					Scenario string    `json:"scenario"`
 					Instance string    `json:"instance,omitempty"`
+					RunID    string    `json:"run_id,omitempty"`
 					Outcome  string    `json:"outcome"`
 					localrun.TraceResult
-				}{time.Now().UTC(), level, "trace workload summary", cfg.Metadata.Name, cfg.Runtime.TraceNamespace, outcome, trace}
+				}{time.Now().UTC(), level, "trace workload summary", cfg.Metadata.Name, cfg.Runtime.TraceNamespace, os.Getenv("TSTORM_TRACE_RUN_ID"), outcome, trace}
 			}
 			return errors.Join(err, json.NewEncoder(cmd.ErrOrStderr()).Encode(result))
 		},

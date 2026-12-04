@@ -10,7 +10,9 @@ import (
 
 var latencyBounds = [...]time.Duration{
 	10 * time.Microsecond, 100 * time.Microsecond, time.Millisecond,
-	10 * time.Millisecond, 100 * time.Millisecond, time.Second, 10 * time.Second,
+	2 * time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond, 25 * time.Millisecond,
+	50 * time.Millisecond, 100 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond,
+	time.Second, 2 * time.Second, 3 * time.Second, 5 * time.Second, 10 * time.Second,
 }
 
 type latencyHistogram struct {

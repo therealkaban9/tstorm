@@ -35,7 +35,16 @@ type Runtime struct {
 	GOMAXPROCS      int           `yaml:"gomaxprocs,omitempty" json:"gomaxprocs,omitempty"`
 	ShutdownTimeout time.Duration `yaml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
 	Limits          Limits        `yaml:"limits,omitempty" json:"limits,omitempty"`
+	TraceReplicas   int           `yaml:"trace_replicas,omitempty" json:"trace_replicas,omitempty"`
+	TraceProgress   time.Duration `yaml:"trace_progress_interval,omitempty" json:"trace_progress_interval,omitempty"`
+	TraceChecks     TraceChecks   `yaml:"trace_checks,omitempty" json:"trace_checks,omitempty"`
 }
+type TraceChecks struct {
+	MaxDroppedRatio     *float64 `yaml:"max_dropped_ratio,omitempty" json:"max_dropped_ratio,omitempty"`
+	MaxUnconfirmedRatio *float64 `yaml:"max_unconfirmed_ratio,omitempty" json:"max_unconfirmed_ratio,omitempty"`
+	MinGeneratedRate    *float64 `yaml:"min_generated_traces_per_second,omitempty" json:"min_generated_traces_per_second,omitempty"`
+}
+
 type Limits struct {
 	MemorySoftLimit string `yaml:"memory_soft_limit,omitempty" json:"memory_soft_limit,omitempty"`
 	MaxQueueBytes   string `yaml:"max_queue_bytes,omitempty" json:"max_queue_bytes,omitempty"`

@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"tstorm/internal/engine"
+	"tstorm/internal/observability"
 )
 
 var ErrGRPCRequestLimit = errors.New("gRPC request exceeds configured message limit")
@@ -144,10 +145,22 @@ func sendGRPC[Req proto.Message, Resp any](ctx context.Context, h *GRPC, req Req
 	}
 	ctx, cancel := context.WithTimeout(ctx, h.timeout)
 	defer cancel()
+	monitor := observability.TransportFrom(ctx)
+	var queued time.Time
+	if monitor != nil {
+		queued = time.Now()
+	}
+
 	select {
 	case h.slots <- struct{}{}:
+		if monitor != nil {
+			monitor.Slot(time.Since(queued), true)
+		}
 		defer func() { <-h.slots }()
 	case <-ctx.Done():
+		if monitor != nil {
+			monitor.Slot(time.Since(queued), false)
+		}
 		return engine.ExportResult{}, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
@@ -156,7 +169,15 @@ func sendGRPC[Req proto.Message, Resp any](ctx context.Context, h *GRPC, req Req
 	if h.auth != nil {
 		ctx = metadata.NewOutgoingContext(ctx, h.auth)
 	}
+	var started time.Time
+	if monitor != nil {
+		started = time.Now()
+		monitor.Begin()
+	}
 	resp, err := invoke(ctx, req)
+	if monitor != nil {
+		monitor.End(time.Since(started), int(status.Code(err)))
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return engine.ExportResult{Unknown: count}, ctx.Err()

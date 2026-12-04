@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
@@ -17,6 +18,8 @@ import (
 
 	metricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	otlp "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"tstorm/internal/config"
@@ -128,7 +131,15 @@ func makeTracePlan(cfg config.Scenario) (tracePlan, error) {
 	if err != nil {
 		return tracePlan{}, err
 	}
-	return tracePlan{p, target, generator, profiles[p.Profile], queueSize, int(size), workers}, nil
+	profile := profiles[p.Profile]
+	if cfg.Runtime.TraceReplicas > 1 {
+		integrator, ok := profile.(scheduler.Integrator)
+		if !ok || cfg.Scheduler.Mode != "open_loop" {
+			return tracePlan{}, fmt.Errorf("trace_replicas requires an integrable open-loop profile")
+		}
+		profile = replicaProfile{profile, integrator, float64(cfg.Runtime.TraceReplicas)}
+	}
+	return tracePlan{p, target, generator, profile, queueSize, int(size), workers}, nil
 }
 
 // CheckTraces validates the standalone trace pipeline without opening sockets.
@@ -211,6 +222,7 @@ type TraceResult struct {
 	ElapsedMS     int64   `json:"elapsed_ms"`
 	TraceRate     float64 `json:"generated_traces_per_second"`
 	RequestRate   float64 `json:"export_attempts_per_second"`
+	Remaining     uint64  `json:"remaining_traces"`
 	DrainTimedOut bool    `json:"drain_timed_out"`
 	Scheduled     uint64  `json:"scheduled_traces"`
 	Generated     uint64  `json:"generated_traces"`
@@ -245,6 +257,9 @@ func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBud
 			result.TraceRate = float64(result.Generated) / elapsed.Seconds()
 			result.RequestRate = float64(result.Attempts) / elapsed.Seconds()
 		}
+		if runErr == nil {
+			runErr = checkTraceResult(result, cfg.Runtime.TraceChecks)
+		}
 	}()
 	plan, err := makeTracePlan(cfg)
 	if err != nil {
@@ -263,9 +278,16 @@ func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBud
 		policy = exporter.RetryPolicy{MaxAttempts: r.MaxAttempts, InitialBackoff: r.InitialBackoff, MaxBackoff: r.MaxBackoff, Jitter: r.Jitter, RetryUnknown: r.RetryUnknown}
 	}
 	monitor := observability.FromContext(ctx, plan.pipeline.Name)
+	if plan.target.Type != "discard" {
+		ctx = monitor.WithTransport(ctx)
+	}
 	monitor.Workers(plan.workers)
 	defer monitor.Workers(0)
 	var lastEvicted uint64
+	logger, _ := ctx.Value(traceLoggerKey{}).(*slog.Logger)
+	nextProgress := started.Add(cfg.Runtime.TraceProgress)
+	lastProgress := started
+	var lastGenerated, lastAttempts uint64
 	workers := make([]traceWorker, plan.workers)
 	handlers := make([]engine.Handler[scheduler.Batch], plan.workers)
 	var completed chan struct{}
@@ -316,6 +338,21 @@ func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBud
 					monitor.Schedule(t.Planned, uint64(t.Admitted), t.Missed, result.Evicted-lastEvicted, items, bytes, t.Lag)
 					lastEvicted = result.Evicted
 				}
+				if logger != nil && monitor != nil && cfg.Runtime.TraceProgress > 0 {
+					now := time.Now()
+					if !now.Before(nextProgress) {
+						generated, attempts, accepted, rejected, unknown := monitor.Delivery()
+						window := now.Sub(lastProgress).Seconds()
+						items, bytes := queue.Depth()
+						logger.InfoContext(ctx, "trace workload progress", "scenario", cfg.Metadata.Name, "instance", cfg.Runtime.TraceNamespace,
+							"generated_traces", generated, "generated_traces_per_second", float64(generated-lastGenerated)/window,
+							"export_attempts_per_second", float64(attempts-lastAttempts)/window, "accepted_spans", accepted,
+							"rejected_spans", rejected, "unknown_spans", unknown, "dropped_traces", result.Missed+result.Evicted,
+							"queue_batches", items, "queue_bytes", bytes, "mode", cfg.Scheduler.Mode, "profile", plan.pipeline.Profile)
+						nextProgress, lastProgress = now.Add(cfg.Runtime.TraceProgress), now
+						lastGenerated, lastAttempts = generated, attempts
+					}
+				}
 			}
 			if completed != nil {
 				return scheduler.RunClosedLoop(ctx, cfg.Runtime.Duration, plan.workers, plan.pipeline.Batch.MaxItems, completed, submit, observe)
@@ -326,6 +363,7 @@ func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBud
 		Close: sink.Close,
 	})
 	result.DrainTimedOut = shutdown.TimedOut
+	result.Remaining = uint64(shutdown.DroppedBytes) / jobReservationBytes
 	for _, w := range workers {
 		result.Generated += w.result.Generated
 		result.Spans += w.result.Spans
@@ -345,8 +383,15 @@ func (w *traceWorker) process(ctx context.Context, job scheduler.Batch, plan tra
 		if count == 0 {
 			return nil
 		}
+		attempt := 0
+		monitor := observability.TransportFrom(ctx)
 		report, err := exporter.ExportWithRetry(ctx, policy, func(ctx context.Context) (engine.ExportResult, error) {
-			return sink.SendTraces(ctx, request, count)
+			result, err := sink.SendTraces(ctx, request, count)
+			if monitor != nil {
+				monitor.Attempt(attempt > 0, errors.Is(err, context.DeadlineExceeded) || status.Code(err) == codes.DeadlineExceeded, errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled, err == nil && result.Rejected > 0, err != nil)
+				attempt++
+			}
+			return result, err
 		})
 		w.result.Accepted += uint64(report.Result.Accepted)
 		w.result.Rejected += uint64(report.Result.Rejected)

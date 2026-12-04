@@ -32,3 +32,21 @@ func TestTraceNamespaceSeparatesReplicas(t *testing.T) {
 		t.Fatal("replicas must have distinct, deterministic trace namespaces")
 	}
 }
+
+func TestTraceResultChecks(t *testing.T) {
+	zero, minRate := 0.0, 100.0
+	checks := config.TraceChecks{MaxDroppedRatio: &zero, MaxUnconfirmedRatio: &zero, MinGeneratedRate: &minRate}
+	good := TraceResult{Scheduled: 100, Generated: 100, Spans: 500, Accepted: 500, TraceRate: 100}
+	if err := checkTraceResult(good, checks); err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range []TraceResult{
+		{Scheduled: 101, Generated: 100, Spans: 500, Accepted: 500, TraceRate: 100},
+		{Scheduled: 100, Generated: 100, Spans: 500, Accepted: 499, TraceRate: 100},
+		{Scheduled: 100, Generated: 100, Spans: 500, Accepted: 500, TraceRate: 99},
+	} {
+		if err := checkTraceResult(result, checks); err == nil {
+			t.Fatalf("check passed unexpectedly: %+v", result)
+		}
+	}
+}

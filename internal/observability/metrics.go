@@ -14,6 +14,7 @@ import (
 type pipelineKey struct{}
 
 type Pipeline struct {
+	transport                                               Transport
 	planned, enqueued, missed, evicted                      atomic.Uint64
 	generated, attempts, accepted, rejected, unknown, bytes atomic.Uint64
 	queueCount, queueBytes, lag, workers                    atomic.Int64
@@ -58,8 +59,9 @@ func (p *Pipeline) Workers(count int) {
 }
 
 type namedPipeline struct {
-	name, signal string
-	data         *Pipeline
+	name, signal       string
+	exporter, protocol string
+	data               *Pipeline
 }
 
 type Registry struct {
@@ -67,13 +69,13 @@ type Registry struct {
 	index     map[string]*Pipeline
 }
 
-type PipelineName struct{ Name, Signal string }
+type PipelineName struct{ Name, Signal, Exporter, Protocol string }
 
 func NewRegistry(names []PipelineName) *Registry {
 	r := &Registry{index: make(map[string]*Pipeline, len(names))}
 	for _, name := range names {
 		p := &Pipeline{}
-		r.pipelines = append(r.pipelines, namedPipeline{name.Name, name.Signal, p})
+		r.pipelines = append(r.pipelines, namedPipeline{name.Name, name.Signal, name.Exporter, name.Protocol, p})
 		r.index[name.Name] = p
 	}
 	return r
@@ -139,6 +141,26 @@ func (r *Registry) Write(w io.Writer) error {
 		entry.data.workLatency.write(&text, "tstorm_work_duration_seconds", pipelineLabels(entry))
 	}
 
+	for _, metric := range []struct {
+		name            string
+		selectHistogram func(*Transport) *latencyHistogram
+	}{
+		{"tstorm_otlp_slot_wait_seconds", func(t *Transport) *latencyHistogram { return &t.slot }},
+		{"tstorm_otlp_response_seconds", func(t *Transport) *latencyHistogram { return &t.response }},
+	} {
+		fmt.Fprintf(&text, "# TYPE %s histogram\n", metric.name)
+		for _, entry := range r.pipelines {
+			if entry.protocol != "" {
+				metric.selectHistogram(&entry.data.transport).write(&text, metric.name, transportLabels(entry))
+			}
+		}
+	}
+	for _, entry := range r.pipelines {
+		if entry.protocol != "" {
+			entry.data.transport.write(&text, transportLabels(entry))
+		}
+	}
+
 	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/sched/goroutines:goroutines"}, {Name: "/gc/cycles/total:gc-cycles"}}
 	metrics.Read(samples)
 	_, _ = fmt.Fprintf(&text, "tstorm_runtime_heap_bytes %d\ntstorm_runtime_goroutines %d\ntstorm_runtime_gc_cycles_total %d\n",
@@ -146,4 +168,13 @@ func (r *Registry) Write(w io.Writer) error {
 
 	_, err := io.WriteString(w, text.String())
 	return err
+}
+
+func transportLabels(entry namedPipeline) string {
+	return pipelineLabels(entry) + `,exporter="` + metricLabel(entry.exporter) + `",protocol="` + entry.protocol + `"`
+}
+
+// Delivery returns cumulative counters for progress logging.
+func (p *Pipeline) Delivery() (generated, attempts, accepted, rejected, unknown uint64) {
+	return p.generated.Load(), p.attempts.Load(), p.accepted.Load(), p.rejected.Load(), p.unknown.Load()
 }

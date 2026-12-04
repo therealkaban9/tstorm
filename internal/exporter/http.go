@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"tstorm/internal/engine"
+	"tstorm/internal/observability"
 )
 
 var ErrHTTPResponseLimit = errors.New("HTTP response exceeds configured body limit")
@@ -112,10 +113,22 @@ func (h *HTTP) send(ctx context.Context, payload []byte, count int, acknowledge 
 
 	waitCtx, cancel := context.WithTimeout(ctx, h.timeout)
 	defer cancel()
+	monitor := observability.TransportFrom(ctx)
+	var queued time.Time
+	if monitor != nil {
+		queued = time.Now()
+	}
+
 	select {
 	case h.slots <- struct{}{}:
+		if monitor != nil {
+			monitor.Slot(time.Since(queued), true)
+		}
 		defer func() { <-h.slots }()
 	case <-waitCtx.Done():
+		if monitor != nil {
+			monitor.Slot(time.Since(queued), false)
+		}
 		return engine.ExportResult{}, waitCtx.Err()
 	}
 	request, err := http.NewRequestWithContext(waitCtx, http.MethodPost, h.endpoint, bytes.NewReader(payload))
@@ -123,7 +136,16 @@ func (h *HTTP) send(ctx context.Context, payload []byte, count int, acknowledge 
 		return engine.ExportResult{}, errors.New("build HTTP export request")
 	}
 	request.Header = h.header
+	code := -1
+	if monitor != nil {
+		started := time.Now()
+		monitor.Begin()
+		defer func() { monitor.End(time.Since(started), code) }()
+	}
 	response, err := h.client.Do(request)
+	if response != nil {
+		code = response.StatusCode
+	}
 	result := engine.ExportResult{Unknown: count}
 	if err != nil {
 		// Avoid echoing the endpoint query in net/http's url.Error.

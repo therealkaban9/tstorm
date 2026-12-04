@@ -825,8 +825,26 @@
           "description": "Go duration, e.g. 10ms or 5m",
           "type": "string"
         },
+        "trace_checks": {
+          "$ref": "#/$defs/TraceChecks"
+        },
         "trace_namespace": {
           "type": "string"
+        },
+        "trace_progress_interval": {
+          "description": "Go duration, e.g. 10ms or 5m",
+          "type": "string"
+        },
+        "trace_replicas": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
         },
         "workers": {
           "anyOf": [
@@ -1136,6 +1154,45 @@
         },
         "type": {
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TraceChecks": {
+      "additionalProperties": false,
+      "properties": {
+        "max_dropped_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "max_unconfirmed_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
+        },
+        "min_generated_traces_per_second": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
         }
       },
       "type": "object"

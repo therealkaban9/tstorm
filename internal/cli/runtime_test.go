@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -58,5 +60,24 @@ func TestTraceJSONStderr(t *testing.T) {
 		if !expectFailure && (!started || !summarized) {
 			t.Fatalf("missing trace lifecycle messages: %s", stderr.String())
 		}
+	}
+}
+
+func TestTraceThresholdControlsExit(t *testing.T) {
+	input, err := os.ReadFile("../../configs/examples/traces.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.Replace(string(input), "runtime:\n", "runtime:\n  trace_checks: {min_generated_traces_per_second: 999999}\n", 1)
+	path := filepath.Join(t.TempDir(), "threshold.yaml")
+	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	args := []string{"run", "traces", "--config", path, "--duration", "80ms", "--log-format", "json"}
+	if code := Run(t.Context(), args, &out, &stderr, BuildInfo{}); code != 1 ||
+		!strings.Contains(stderr.String(), "below 999999") ||
+		!strings.Contains(stderr.String(), `"outcome":"failed"`) {
+		t.Fatalf("exit=%d stderr=%s", code, &stderr)
 	}
 }
