@@ -65,7 +65,7 @@ func Preview(ctx context.Context, cfg config.Scenario, count int, out io.Writer)
 			return err
 		}
 		var payload []byte
-		worker := logWorker{styles: plan.styles, severities: plan.severities, service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed)}
+		worker := logWorker{styles: plan.styles, severities: plan.severities, messageSizer: plan.messageSizer, service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed)}
 		for index := range count {
 			if err := ctx.Err(); err != nil {
 				return err

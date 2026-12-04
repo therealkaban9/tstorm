@@ -85,12 +85,16 @@ func (s Styles) Select(seed, sequence uint64) string {
 	if len(s.weights) == 1 {
 		return s.weights[0].Name
 	}
+	unit := sequenceUnit(seed, sequence)
+	index := sort.Search(len(s.weights), func(i int) bool { return s.weights[i].Weight > unit*s.total })
+	return s.weights[min(index, len(s.weights)-1)].Name
+}
+
+func sequenceUnit(seed, sequence uint64) float64 {
 	z := seed + (sequence+1)*0x9e3779b97f4a7c15
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
 	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
-	unit := float64((z^(z>>31))>>11) / (1 << 53)
-	index := sort.Search(len(s.weights), func(i int) bool { return s.weights[i].Weight > unit*s.total })
-	return s.weights[min(index, len(s.weights)-1)].Name
+	return float64((z^(z>>31))>>11) / (1 << 53)
 }
 
 // AppendBody appends one synthetic log body. Multiline output is a single record.

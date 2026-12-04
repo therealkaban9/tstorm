@@ -193,8 +193,11 @@ func validateGenerator(path string, g Generator, maxSeries int) error {
 	if !probability(g.ExemplarRatio) || !probability(g.ErrorRate) || !probability(g.Stacktrace.Probability) {
 		return invalid(path, "probabilities must be in [0,1]")
 	}
-	if g.MessageSize.MinBytes < 0 || g.MessageSize.MaxBytes < g.MessageSize.MinBytes ||
-		g.Multiline.MaxLines < 0 || g.Stacktrace.MinFrames < 0 || g.Stacktrace.MaxFrames < g.Stacktrace.MinFrames ||
+	size := g.MessageSize
+	if _, err := logs.NewMessageSizer(size.Distribution, size.MinBytes, size.MaxBytes, size.MeanBytes, size.MedianBytes); err != nil {
+		return invalid(path+".message_size", err.Error())
+	}
+	if g.Multiline.MaxLines < 0 || g.Stacktrace.MinFrames < 0 || g.Stacktrace.MaxFrames < g.Stacktrace.MinFrames ||
 		g.Stacktrace.NestedCauses < 0 || g.Attributes.MinCount < 0 || g.Attributes.MaxCount < g.Attributes.MinCount {
 		return invalid(path, "invalid message bounds")
 	}
@@ -299,7 +302,7 @@ func validatePipelines(cfg Scenario) error {
 			return invalid(path+".generator", "unknown generator")
 		}
 		if (p.Signal == "metrics") != (g.Type == "prometheus") ||
-			(p.Signal != "logs" && (len(g.Styles) > 0 || len(g.Severity) > 0)) ||
+			(p.Signal != "logs" && (len(g.Styles) > 0 || len(g.Severity) > 0 || g.MessageSize != (MessageSize{}))) ||
 			(p.Signal != "traces" && (g.Topology.Type != "" || len(g.Providers) > 0)) {
 			return invalid(path+".generator", "generator is incompatible with signal")
 		}

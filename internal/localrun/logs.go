@@ -58,6 +58,7 @@ type Result struct {
 type localPlan struct {
 	styles        logs.Styles
 	severities    logs.Styles
+	messageSizer  logs.MessageSizer
 	scheduler     scheduler.Settings
 	profile       scheduler.LoadProfile
 	queueRecords  int
@@ -96,9 +97,9 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, fmt.Errorf("log exporter and report must use different files")
 	}
 	g := cfg.Generators[p.Generator]
-	if g.MessageSize != (config.MessageSize{}) || g.Stacktrace != (config.Stacktrace{}) ||
+	if g.Stacktrace != (config.Stacktrace{}) ||
 		g.Attributes != (config.Attributes{}) || g.Multiline != (config.Multiline{}) {
-		return localPlan{}, fmt.Errorf("local logs run supports the default message size, stacktrace, attributes and multiline options")
+		return localPlan{}, fmt.Errorf("local logs run supports the default stacktrace, attributes and multiline options")
 	}
 	if cfg.Transport.Retry.Enabled && !network {
 		return localPlan{}, fmt.Errorf("local log exporters do not support retries")
@@ -117,6 +118,19 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, err
 	}
 
+	size := g.MessageSize
+	sizer, err := logs.NewMessageSizer(size.Distribution, size.MinBytes, size.MaxBytes, size.MeanBytes, size.MedianBytes)
+	if err != nil {
+		return localPlan{}, err
+	}
+	if size.MaxBytes > 0 {
+		for _, style := range g.Styles {
+			if style.Name != "json" {
+				return localPlan{}, fmt.Errorf("message_size requires the json log style")
+			}
+		}
+	}
+
 	profiles, err := config.BuildProfiles(cfg)
 	if err != nil {
 		return localPlan{}, err
@@ -133,6 +147,11 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 	if err != nil {
 		return localPlan{}, err
 	}
+	// Bound room for framing, the timestamp, and the escaped service name.
+	if size.MaxBytes > 0 && int64(size.MaxBytes) > batchBytes-256-6*int64(len(cfg.Metadata.Name)) {
+		return localPlan{}, fmt.Errorf("message_size leaves insufficient space for record framing within the batch")
+	}
+
 	memoryBudget, err := config.ByteSize(cfg.Runtime.Limits.MemorySoftLimit)
 	if err != nil {
 		return localPlan{}, err
@@ -142,11 +161,11 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		workers = *p.Workers
 	}
 	// The mutable batch can hold at most one overflow record before a flush.
-	if batchBytes > math.MaxInt || batchBytes > (memoryBudget-int64(queueRecords)*jobReservationBytes)/2/int64(workers) {
+	if batchBytes > math.MaxInt || batchBytes > ((memoryBudget-int64(queueRecords)*jobReservationBytes)/int64(workers)-int64(size.MaxBytes))/2 {
 		return localPlan{}, fmt.Errorf("worker buffers exceed the configured memory budget")
 	}
 	return localPlan{
-		styles: styles, severities: severities,
+		styles: styles, severities: severities, messageSizer: sizer,
 		scheduler: scheduler.Settings{
 			Duration: cfg.Runtime.Duration, Resolution: min(cfg.Scheduler.Resolution, p.Batch.FlushInterval),
 			MaxCatchup: min(cfg.Scheduler.MaxCatchupBurst, queueRecords),
@@ -253,7 +272,7 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 	var lastEvicted uint64
 	for i := range workers {
 		workers[i] = logWorker{
-			styles: plan.styles, severities: plan.severities, retry: retry, gzipEnabled: plan.exporter.Compression == "gzip", service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
+			styles: plan.styles, severities: plan.severities, messageSizer: plan.messageSizer, retry: retry, gzipEnabled: plan.exporter.Compression == "gzip", service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
 			maxBytes: plan.maxBatchBytes, interval: plan.pipeline.Batch.FlushInterval, send: send,
 		}
 		worker := &workers[i]
@@ -362,6 +381,7 @@ func openVictoriaLogs(spec config.Exporter, transport config.Transport) (*export
 }
 
 type logWorker struct {
+	messageSizer                                  logs.MessageSizer
 	severities                                    logs.Styles
 	retry                                         *exporter.RetryPolicy
 	gzipEnabled                                   bool
@@ -427,7 +447,10 @@ func (w *logWorker) record(sequence uint64, stamp time.Time) logs.Record {
 		Message:  messages[(sequence^w.seed)%uint64(len(messages))],
 		Sequence: sequence, HasSequence: true,
 	}
-	if style := w.styles.Select(w.seed, sequence); style != "json" {
+	if size := w.messageSizer.Size(w.seed, sequence); size > 0 {
+		w.body = logs.SizedMessage(w.body[:0], record.Message, size)
+		record.Message = string(w.body)
+	} else if style := w.styles.Select(w.seed, sequence); style != "json" {
 		w.body = logs.AppendBody(w.body[:0], style, record)
 		record.Message = string(w.body)
 	}
