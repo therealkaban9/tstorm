@@ -159,3 +159,24 @@ The profile places Toxiproxy in front of VictoriaLogs. The test adds response de
 ```
 
 The pipeline benchmark uses the selected load profile with discard exporters. Run `make check test-race test-cover` for development checks, `make fuzz` to run discovered fuzz tests, and `make test-integration test-e2e` for tagged suites. Microbenchmarks are available through `make bench`. See [benchmark commands and results](performance.md).
+
+## Compare terminal artwork
+
+Clone the upstream tools into the ignored `opensouces-repos` directory:
+
+```sh
+mkdir -p opensouces-repos
+git clone https://github.com/TheZoraiz/ascii-image-converter.git opensouces-repos/ascii-image-converter
+git clone https://github.com/hpjansson/chafa.git opensouces-repos/chafa
+```
+
+Install Chafa with your package manager, for example `brew install chafa` on macOS, or build the local checkout using its upstream instructions. The script builds ascii-image-converter from its checkout and prefers a locally built Chafa when present. Override either binary with `ASCII_IMAGE_CONVERTER_BIN` or `CHAFA_BIN`.
+
+```sh
+./scripts/render-banner-examples.sh
+cat bin/banner-examples/converter-detailed.txt
+cat bin/banner-examples/chafa-ascii.txt
+cat bin/banner-examples/chafa-color.ans
+```
+
+Pass an image and an output directory as optional positional arguments. The default image is the project mascot. The generated examples are independent of the built-in tstorm banner.
