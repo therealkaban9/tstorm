@@ -43,7 +43,7 @@ async function connect() {
   try {
     ({kubernetes} = await api('info'));
     options('presets', await api('scenarios'));
-    if (!$('scenario').value) await loadScenario();
+    if (!$('scenario').value && $('presets').value) await loadScenario();
     $('validate').disabled = false;
     $('launch').disabled = !kubernetes;
     status('validation', '');

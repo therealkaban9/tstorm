@@ -25,5 +25,6 @@ func newUICommand() *cobra.Command {
 	command.Flags().StringVar(&options.Scenarios, "scenarios", "", "Directory of mounted YAML scenarios")
 	command.Flags().StringVar(&options.Prometheus, "prometheus", "", "Prometheus base URL")
 	command.Flags().BoolVar(&options.Kubernetes, "kubernetes", false, "Launch Kubernetes Jobs using the mounted service account")
+	command.Flags().StringVar(&options.NodeWorkload, "node-workload", "", "Kubernetes workload label and NoSchedule taint value for runner nodes")
 	return command
 }

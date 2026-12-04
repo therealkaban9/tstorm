@@ -25,6 +25,7 @@ var assets embed.FS
 type Options struct {
 	Listen, Scenarios, Token, Image, Prometheus, PrometheusToken string
 	Kubernetes                                                   bool
+	NodeWorkload                                                 string
 	AllowedEndpoints                                             []string
 }
 
@@ -43,6 +44,9 @@ func Serve(ctx context.Context, options Options) error {
 	if options.Token == "" && (options.Kubernetes || (host != "localhost" && !net.ParseIP(host).IsLoopback())) {
 		return fmt.Errorf("a UI token is required outside loopback preview mode")
 	}
+	if options.NodeWorkload != "" && (!options.Kubernetes || !resourceName.MatchString(options.NodeWorkload)) {
+		return fmt.Errorf("node-workload requires Kubernetes mode and a DNS label")
+	}
 	if options.Prometheus != "" {
 		parsed, err := url.Parse(options.Prometheus)
 		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
@@ -58,6 +62,7 @@ func Serve(ctx context.Context, options Options) error {
 		if err != nil {
 			return err
 		}
+		a.kube.nodeWorkload = options.NodeWorkload
 	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", options.Listen)
 	if err != nil {
@@ -120,7 +125,10 @@ func writeError(w http.ResponseWriter, code int, message string) {
 }
 
 func (a *app) scenarios(w http.ResponseWriter, _ *http.Request) {
-	names := []string{"example"}
+	names := []string{}
+	if a.kube == nil {
+		names = append(names, "example")
+	}
 	if a.options.Scenarios != "" {
 		entries, err := os.ReadDir(a.options.Scenarios)
 		if err != nil {
@@ -142,6 +150,10 @@ func (a *app) scenario(w http.ResponseWriter, r *http.Request) {
 	var data []byte
 	var err error
 	if name == "example" {
+		if a.kube != nil {
+			writeError(w, 404, "Scenario not found")
+			return
+		}
 		data, err = config.Render(config.Example())
 	} else {
 		if a.options.Scenarios == "" || !resourceName.MatchString(name) {

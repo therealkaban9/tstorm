@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tstorm/internal/config"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -26,7 +28,7 @@ func TestWorkbenchLaunchLogsAndMetrics(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte("service-token"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	k := &kube{base: "https://kube.example", namespace: "loadtest", tokenFile: tokenFile, image: "example/tstorm:v1"}
+	k := &kube{base: "https://kube.example", namespace: "loadtest", tokenFile: tokenFile, image: "example/tstorm:v1", nodeWorkload: "tracing-performance-demo"}
 	var launched bool
 	k.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Authorization") != "Bearer service-token" {
@@ -38,8 +40,10 @@ func TestWorkbenchLaunchLogsAndMetrics(t *testing.T) {
 				Spec struct {
 					Template struct {
 						Spec struct {
-							Automount  bool `json:"automountServiceAccountToken"`
-							Containers []struct {
+							NodeSelector map[string]string
+							Tolerations  []map[string]string
+							Automount    bool `json:"automountServiceAccountToken"`
+							Containers   []struct {
 								Image string
 								Env   []struct{ Name, Value string }
 							}
@@ -53,6 +57,10 @@ func TestWorkbenchLaunchLogsAndMetrics(t *testing.T) {
 			pod := payload.Spec.Template.Spec
 			if pod.Automount || len(pod.Containers) != 1 || pod.Containers[0].Image != k.image {
 				t.Fatalf("unexpected pod spec: %+v", pod)
+			}
+			if pod.NodeSelector["workload"] != k.nodeWorkload || len(pod.Tolerations) != 1 ||
+				pod.Tolerations[0]["value"] != k.nodeWorkload || pod.Tolerations[0]["effect"] != "NoSchedule" {
+				t.Fatalf("unexpected runner workload placement: %+v", pod)
 			}
 			env := pod.Containers[0].Env[0]
 			cfg, err := base64.StdEncoding.DecodeString(env.Value)
@@ -72,8 +80,17 @@ func TestWorkbenchLaunchLogsAndMetrics(t *testing.T) {
 			return nil, nil
 		}
 	})}
+	scenario, err := config.Render(config.Example())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"scenario.yaml", "scenario-25k.yaml"} {
+		if err := os.WriteFile(filepath.Join(dir, name), scenario, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	promCalls := 0
-	a := app{options: Options{Token: "ui-token", Prometheus: "http://prom.example"}, kube: k,
+	a := app{options: Options{Token: "ui-token", Scenarios: dir, Prometheus: "http://prom.example"}, kube: k,
 		prom: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			promCalls++
 			q := r.URL.Query().Get("query")
@@ -97,10 +114,16 @@ func TestWorkbenchLaunchLogsAndMetrics(t *testing.T) {
 		return w.Body.String()
 	}
 	request("POST", "/api/runs", "", "", 401)
-	example := request("GET", "/api/scenarios/example", "", "ui-token", 200)
+	catalog := request("GET", "/api/scenarios", "", "ui-token", 200)
+	if strings.TrimSpace(catalog) != `["scenario-25k","scenario"]` {
+		t.Fatalf("unexpected Kubernetes scenario catalog: %s", catalog)
+	}
+	request("GET", "/api/scenarios/example", "", "ui-token", 404)
+	request("GET", "/api/scenarios/scenario-25k", "", "ui-token", 200)
+	mounted := request("GET", "/api/scenarios/scenario", "", "ui-token", 200)
 	request("POST", "/api/validate", "x: y", "ui-token", 400)
-	request("POST", "/api/validate", example, "ui-token", 200)
-	request("POST", "/api/runs", example, "ui-token", 201)
+	request("POST", "/api/validate", mounted, "ui-token", 200)
+	request("POST", "/api/runs", mounted, "ui-token", 201)
 	if !launched {
 		t.Fatal("no Job was created")
 	}

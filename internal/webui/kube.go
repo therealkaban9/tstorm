@@ -23,6 +23,7 @@ const managedLabel = "tstorm.io/ui"
 type kube struct {
 	client                            *http.Client
 	base, namespace, tokenFile, image string
+	nodeWorkload                      string
 }
 
 type metadata struct {
@@ -191,25 +192,32 @@ func (k *kube) logs(ctx context.Context, pod string) ([]byte, error) {
 
 func (k *kube) launch(ctx context.Context, name string, scenario []byte, replicas, deadline int) (run, error) {
 	labels := map[string]string{managedLabel: "true", "tstorm.io/scenario": name}
+	podSpec := map[string]any{
+		"restartPolicy": "Never", "serviceAccountName": "tstorm-runner", "automountServiceAccountToken": false, "terminationGracePeriodSeconds": 30,
+		"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": 65532, "seccompProfile": map[string]any{"type": "RuntimeDefault"}},
+		"containers": []any{map[string]any{"name": "generator", "image": k.image,
+			"args": []string{"run", "scenario", "--no-banner", "--log-format", "json"},
+			"env": []any{
+				map[string]string{"name": "TSTORM_CONFIG_BASE64", "value": base64.StdEncoding.EncodeToString(scenario)},
+				map[string]any{"name": "TSTORM_TRACE_RUN_ID", "valueFrom": map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.labels['batch.kubernetes.io/job-name']"}}},
+				map[string]any{"name": "TSTORM_TRACE_INSTANCE", "valueFrom": map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.uid"}}},
+			},
+			"ports":           []any{map[string]any{"name": "metrics", "containerPort": 9090}},
+			"resources":       map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "128Mi"}, "limits": map[string]string{"cpu": "2", "memory": "512Mi"}},
+			"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
+		}},
+	}
+	if k.nodeWorkload != "" {
+		podSpec["nodeSelector"] = map[string]string{"workload": k.nodeWorkload}
+		podSpec["tolerations"] = []map[string]string{{
+			"key": "workload", "operator": "Equal", "value": k.nodeWorkload, "effect": "NoSchedule",
+		}}
+	}
 	body, err := json.Marshal(map[string]any{
 		"apiVersion": "batch/v1", "kind": "Job",
 		"metadata": map[string]any{"generateName": "tstorm-ui-", "labels": labels},
 		"spec": map[string]any{"parallelism": replicas, "completions": replicas, "backoffLimit": 0, "ttlSecondsAfterFinished": 3600, "activeDeadlineSeconds": deadline,
-			"template": map[string]any{"metadata": map[string]any{"labels": labels}, "spec": map[string]any{
-				"restartPolicy": "Never", "serviceAccountName": "tstorm-runner", "automountServiceAccountToken": false, "terminationGracePeriodSeconds": 30,
-				"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": 65532, "seccompProfile": map[string]any{"type": "RuntimeDefault"}},
-				"containers": []any{map[string]any{"name": "generator", "image": k.image,
-					"args": []string{"run", "scenario", "--no-banner", "--log-format", "json"},
-					"env": []any{
-						map[string]string{"name": "TSTORM_CONFIG_BASE64", "value": base64.StdEncoding.EncodeToString(scenario)},
-						map[string]any{"name": "TSTORM_TRACE_RUN_ID", "valueFrom": map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.labels['batch.kubernetes.io/job-name']"}}},
-						map[string]any{"name": "TSTORM_TRACE_INSTANCE", "valueFrom": map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.uid"}}},
-					},
-					"ports":           []any{map[string]any{"name": "metrics", "containerPort": 9090}},
-					"resources":       map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "128Mi"}, "limits": map[string]string{"cpu": "2", "memory": "512Mi"}},
-					"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
-				}},
-			}},
+			"template": map[string]any{"metadata": map[string]any{"labels": labels}, "spec": podSpec},
 		},
 	})
 	if err != nil {
