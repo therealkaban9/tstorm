@@ -58,7 +58,10 @@ func newRunCommand(f *configFlags, signal, description, unit string, check func(
 				}
 				return renderConfig(cmd, cfg)
 			}
-			result, err := run(cmd, cfg)
+			if err := check(cfg); err != nil {
+				return err
+			}
+			result, err := withRunServices(cmd, cfg, run)
 			return errors.Join(err, json.NewEncoder(cmd.ErrOrStderr()).Encode(result))
 		},
 	}
@@ -82,7 +85,12 @@ func newScenarioCommand(f *configFlags, name string, mixed bool) *cobra.Command 
 				}
 				return renderConfig(cmd, cfg)
 			}
-			result, err := localrun.RunScenario(cmd.Context(), cfg, cmd.OutOrStdout(), mixed)
+			if err := localrun.CheckScenario(cfg, mixed); err != nil {
+				return err
+			}
+			result, err := withRunServices(cmd, cfg, func(cmd *cobra.Command, cfg config.Scenario) (any, error) {
+				return localrun.RunScenario(cmd.Context(), cfg, cmd.OutOrStdout(), mixed)
+			})
 			return errors.Join(err, json.NewEncoder(cmd.ErrOrStderr()).Encode(result))
 		},
 	}

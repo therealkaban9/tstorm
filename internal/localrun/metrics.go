@@ -11,6 +11,7 @@ import (
 	"tstorm/internal/config"
 	"tstorm/internal/engine"
 	"tstorm/internal/exporter"
+	"tstorm/internal/observability"
 	"tstorm/internal/scheduler"
 	"tstorm/internal/telemetry/metrics"
 )
@@ -55,8 +56,7 @@ func makePushPlan(cfg config.Scenario) (pushPlan, error) {
 		return pushPlan{}, fmt.Errorf("unsupported OTLP metric encoding or compression")
 	}
 
-	if cfg.Observability.Metrics.Enabled || cfg.Observability.Health.Enabled || cfg.Observability.Pprof.Enabled ||
-		cfg.Runtime.GOMAXPROCS != 0 || cfg.Report.Enabled {
+	if cfg.Report.Enabled {
 		return pushPlan{}, fmt.Errorf("scalar metrics push supports the final stderr summary")
 	}
 	size, err := config.ByteSize(p.Batch.MaxBytes)
@@ -110,6 +110,7 @@ type MetricsResult struct {
 	Evicted        uint64 `json:"evicted_samples"`
 	TimestampDrops uint64 `json:"timestamp_drops"`
 	Remaining      uint64 `json:"remaining_samples"`
+	Bytes          uint64 `json:"bytes"`
 	Attempts       int    `json:"export_attempts"`
 }
 
@@ -168,6 +169,10 @@ func runMetrics(ctx context.Context, cfg config.Scenario, budget *engine.QueueBu
 	}
 	started := time.Now().UnixMilli()
 
+	monitor := observability.FromContext(ctx, plan.pipeline.Name)
+	monitor.Workers(1)
+	defer monitor.Workers(0)
+	var lastEvicted uint64
 	var worker MetricsResult
 	var payload []byte
 	chunk := min(plan.pipeline.Batch.MaxItems, plan.maxBytes/128)
@@ -232,6 +237,7 @@ func runMetrics(ctx context.Context, cfg config.Scenario, budget *engine.QueueBu
 			attempt, err := exporter.ExportWithRetry(ctx, policy, send)
 
 			worker.Attempts += attempt.Attempts
+			worker.Bytes += attempt.BytesAcrossTries
 			worker.Accepted += uint64(attempt.Result.Accepted)
 			worker.Rejected += uint64(attempt.Result.Rejected)
 			worker.Unknown += uint64(attempt.Result.Unknown)
@@ -241,6 +247,18 @@ func runMetrics(ctx context.Context, cfg config.Scenario, budget *engine.QueueBu
 		}
 		return nil
 	}
+	if monitor != nil {
+		base := handler
+		handler = func(ctx context.Context, job scheduler.Batch) error {
+			started := time.Now()
+			before := worker
+			err := base(ctx, job)
+			monitor.Work(worker.Generated-before.Generated, uint64(worker.Attempts-before.Attempts),
+				worker.Accepted-before.Accepted, worker.Rejected-before.Rejected, worker.Unknown-before.Unknown, worker.Bytes-before.Bytes, time.Since(started))
+			return err
+		}
+	}
+
 	_, err = engine.RunLifecycle(ctx, queue, []engine.Handler[scheduler.Batch]{handler}, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
 		Schedule: func(ctx context.Context) error {
 			return scheduler.Run(ctx, scheduler.Settings{Duration: cfg.Runtime.Duration, Resolution: min(cfg.Scheduler.Resolution, plan.pipeline.Batch.FlushInterval), MaxCatchup: min(cfg.Scheduler.MaxCatchupBurst, plan.queueSize)}, plan.profile, nil,
@@ -254,12 +272,20 @@ func runMetrics(ctx context.Context, cfg config.Scenario, budget *engine.QueueBu
 						return 0, nil
 					}
 					return 0, err
-				}, func(t scheduler.Tick) { result.Scheduled += t.Planned; result.Missed += t.Missed })
+				}, func(t scheduler.Tick) {
+					result.Scheduled += t.Planned
+					result.Missed += t.Missed
+					if monitor != nil {
+						items, bytes := queue.Depth()
+						monitor.Schedule(t.Planned, uint64(t.Admitted), t.Missed, result.Evicted-lastEvicted, items, bytes, t.Lag)
+						lastEvicted = result.Evicted
+					}
+				})
 		},
 		Close: closeSink,
 	})
 	result.Generated, result.Accepted, result.Rejected, result.Unknown = worker.Generated, worker.Accepted, worker.Rejected, worker.Unknown
-	result.TimestampDrops, result.Attempts = worker.TimestampDrops, worker.Attempts
+	result.TimestampDrops, result.Attempts, result.Bytes = worker.TimestampDrops, worker.Attempts, worker.Bytes
 	result.Remaining = result.Scheduled - result.Missed - result.Evicted - result.TimestampDrops - result.Accepted - result.Rejected - result.Unknown
 	return result, err
 }

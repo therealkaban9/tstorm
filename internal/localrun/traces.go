@@ -20,6 +20,7 @@ import (
 	"tstorm/internal/config"
 	"tstorm/internal/engine"
 	"tstorm/internal/exporter"
+	"tstorm/internal/observability"
 	"tstorm/internal/scheduler"
 	"tstorm/internal/telemetry/traces"
 )
@@ -65,7 +66,7 @@ func makeTracePlan(cfg config.Scenario) (tracePlan, error) {
 		(target.Type != "otlp_grpc" || target.Compression != "gzip")) {
 		return tracePlan{}, fmt.Errorf("unsupported trace encoding or compression")
 	}
-	if cfg.Observability.Metrics.Enabled || cfg.Observability.Health.Enabled || cfg.Observability.Pprof.Enabled || cfg.Runtime.GOMAXPROCS != 0 || cfg.Report.Enabled {
+	if cfg.Report.Enabled {
 		return tracePlan{}, fmt.Errorf("run traces supports the final stderr summary")
 	}
 	g := cfg.Generators[p.Generator]
@@ -202,6 +203,7 @@ type TraceResult struct {
 	Rejected  uint64 `json:"rejected_spans"`
 	Unknown   uint64 `json:"unknown_spans"`
 	Attempts  int    `json:"export_attempts"`
+	Bytes     uint64 `json:"bytes"`
 }
 
 type traceWorker struct {
@@ -233,12 +235,25 @@ func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBud
 	if r := cfg.Transport.Retry; r.Enabled {
 		policy = exporter.RetryPolicy{MaxAttempts: r.MaxAttempts, InitialBackoff: r.InitialBackoff, MaxBackoff: r.MaxBackoff, Jitter: r.Jitter, RetryUnknown: r.RetryUnknown}
 	}
+	monitor := observability.FromContext(ctx, plan.pipeline.Name)
+	monitor.Workers(plan.workers)
+	defer monitor.Workers(0)
+	var lastEvicted uint64
 	workers := make([]traceWorker, plan.workers)
 	handlers := make([]engine.Handler[scheduler.Batch], plan.workers)
 	for i := range handlers {
 		worker := &workers[i]
 		handlers[i] = func(ctx context.Context, job scheduler.Batch) error {
-			return worker.process(ctx, job, plan, sink, policy)
+			if monitor == nil {
+				return worker.process(ctx, job, plan, sink, policy)
+			}
+			started := time.Now()
+			before := worker.result
+			err := worker.process(ctx, job, plan, sink, policy)
+			after := worker.result
+			monitor.Work(after.Generated-before.Generated, uint64(after.Attempts-before.Attempts),
+				after.Accepted-before.Accepted, after.Rejected-before.Rejected, after.Unknown-before.Unknown, after.Bytes-before.Bytes, time.Since(started))
+			return err
 		}
 	}
 	_, err = engine.RunLifecycle(ctx, queue, handlers, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
@@ -255,7 +270,15 @@ func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBud
 						return 0, nil
 					}
 					return 0, err
-				}, func(t scheduler.Tick) { result.Scheduled += t.Planned; result.Missed += t.Missed })
+				}, func(t scheduler.Tick) {
+					result.Scheduled += t.Planned
+					result.Missed += t.Missed
+					if monitor != nil {
+						items, bytes := queue.Depth()
+						monitor.Schedule(t.Planned, uint64(t.Admitted), t.Missed, result.Evicted-lastEvicted, items, bytes, t.Lag)
+						lastEvicted = result.Evicted
+					}
+				})
 		},
 		Close: sink.Close,
 	})
@@ -266,6 +289,7 @@ func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBud
 		result.Rejected += w.result.Rejected
 		result.Unknown += w.result.Unknown
 		result.Attempts += w.result.Attempts
+		result.Bytes += w.result.Bytes
 	}
 	return result, err
 }
@@ -284,6 +308,7 @@ func (w *traceWorker) process(ctx context.Context, job scheduler.Batch, plan tra
 		w.result.Rejected += uint64(report.Result.Rejected)
 		w.result.Unknown += uint64(report.Result.Unknown)
 		w.result.Attempts += report.Attempts
+		w.result.Bytes += report.BytesAcrossTries
 		clear(request.ResourceSpans)
 		request.ResourceSpans = request.ResourceSpans[:0]
 		count, size, items = 0, 0, 0

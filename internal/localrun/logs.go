@@ -17,6 +17,7 @@ import (
 	"tstorm/internal/config"
 	"tstorm/internal/engine"
 	"tstorm/internal/exporter"
+	"tstorm/internal/observability"
 	"tstorm/internal/report"
 	"tstorm/internal/scheduler"
 	"tstorm/internal/telemetry/logs"
@@ -98,11 +99,8 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		g.Attributes != (config.Attributes{}) || g.Multiline != (config.Multiline{}) {
 		return localPlan{}, fmt.Errorf("local logs run supports the default severity and message size options")
 	}
-	if cfg.Observability.Metrics.Enabled || cfg.Observability.Health.Enabled || cfg.Observability.Pprof.Enabled {
-		return localPlan{}, fmt.Errorf("local logs run does not yet expose observability servers")
-	}
-	if cfg.Runtime.GOMAXPROCS != 0 || (cfg.Transport.Retry.Enabled && !network) {
-		return localPlan{}, fmt.Errorf("local logs run does not support process CPU overrides or retries")
+	if cfg.Transport.Retry.Enabled && !network {
+		return localPlan{}, fmt.Errorf("local log exporters do not support retries")
 	}
 	weights := make([]logs.StyleWeight, 0, len(g.Styles))
 	for _, style := range g.Styles {
@@ -243,17 +241,31 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 	}
 	workers := make([]logWorker, plan.workers)
 	handlers := make([]engine.Handler[scheduler.Batch], plan.workers)
+	monitor := observability.FromContext(ctx, plan.pipeline.Name)
+	monitor.Workers(plan.workers)
+	defer monitor.Workers(0)
+	var lastEvicted uint64
 	for i := range workers {
 		workers[i] = logWorker{
 			styles: plan.styles, retry: retry, gzipEnabled: plan.exporter.Compression == "gzip", service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
 			maxBytes: plan.maxBatchBytes, interval: plan.pipeline.Batch.FlushInterval, send: send,
 		}
-		if typed == nil {
-			handlers[i] = workers[i].process
-		} else {
-			worker := &workers[i]
-			handlers[i] = func(ctx context.Context, job scheduler.Batch) error { return worker.processOTLP(ctx, job, typed) }
+		worker := &workers[i]
+		handle := worker.process
+		if typed != nil {
+			handle = func(ctx context.Context, job scheduler.Batch) error { return worker.processOTLP(ctx, job, typed) }
 		}
+		if monitor != nil {
+			base := handle
+			handle = func(ctx context.Context, job scheduler.Batch) error {
+				started := time.Now()
+				g, a, y, r, u, b := worker.generated, worker.attempts, worker.accepted, worker.rejected, worker.unknown, worker.bytes
+				err := base(ctx, job)
+				monitor.Work(worker.generated-g, worker.attempts-a, worker.accepted-y, worker.rejected-r, worker.unknown-u, worker.bytes-b, time.Since(started))
+				return err
+			}
+		}
+		handlers[i] = handle
 	}
 	nextSample := started.Add(cfg.Report.Interval)
 	shutdown, err = engine.RunLifecycle(ctx, queue, handlers, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
@@ -272,6 +284,11 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 					return 0, err
 				}, func(tick scheduler.Tick) {
 					result.Scheduled += tick.Planned
+					if monitor != nil {
+						items, bytes := queue.Depth()
+						monitor.Schedule(tick.Planned, uint64(tick.Admitted), tick.Missed, result.Evicted-lastEvicted, items, bytes, tick.Lag)
+						lastEvicted = result.Evicted
+					}
 					result.Missed += tick.Missed
 					result.Enqueued += uint64(tick.Admitted)
 					result.SchedulerLagNS = max(result.SchedulerLagNS, tick.Lag.Nanoseconds())
