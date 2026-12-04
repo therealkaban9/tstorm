@@ -44,8 +44,8 @@ func newListCommands() *cobra.Command {
 		values []string
 	}{
 		{"generators", []string{"logs", "metrics", "traces"}},
-		{"exporters", []string{"discard", "file", "otlp_grpc", "otlp_http", "prometheus_remote_write", "scrape", "stdout", "victoria_logs_jsonline"}},
-		{"encoders", []string{"ndjson", "openmetrics_text", "otlp_protobuf", "prometheus_remote_write", "prometheus_text"}},
+		{"exporters", []string{"discard", "file", "otlp_grpc", "otlp_http", "prometheus_remote_write", "scrape", "stdout", "syslog_tcp", "victoria_logs_jsonline"}},
+		{"encoders", []string{"ndjson", "openmetrics_text", "otlp_protobuf", "prometheus_remote_write", "prometheus_text", "syslog"}},
 		{"metric-types", []string{"counter", "gauge", "histogram", "summary"}},
 		{"span-providers", localrun.SpanProviders()},
 		{"distributions", []string{"uniform"}},

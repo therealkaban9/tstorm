@@ -257,3 +257,18 @@ make sandbox-faults-down
 ответа и TCP reset, проверяет лимит повторов и удаляет созданные правила
 после каждого прогона. Используйте отдельный Compose-проект для параллельных
 прогонов. [Документация Toxiproxy](https://github.com/Shopify/toxiproxy)
+
+## Синтетические логи по TCP
+
+```sh
+./bin/tstorm run logs --config configs/examples/logs-syslog-tcp.yaml --duration 5s
+```
+
+Пример ожидает локальный syslog-приёмник на `127.0.0.1:1514`. Формат кадров
+использует длину сообщения в байтах по RFC 6587. Один TCP socket может
+передавать много батчей, а число соединений ограничено воркерами и
+`transport.max_in_flight`. Записи учитываются как `unknown`, поскольку
+plain TCP syslog не подтверждает их приём приложением. Для фактического
+темпа используйте `generated_rate` в записях/с и `export_attempt_rate`
+в попытках отправки батча/с.
+[RFC 6587](https://www.rfc-editor.org/rfc/rfc6587.html)

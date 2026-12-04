@@ -1,0 +1,24 @@
+apiVersion: tstorm/v1
+kind: Scenario
+metadata:
+  name: logs-syslog-tcp
+runtime:
+  duration: 30s
+profiles:
+  local: {type: constant, rate: 100}
+generators:
+  logs:
+    type: synthetic
+    styles:
+      - {name: syslog, weight: 1}
+exporters:
+  syslog: {type: syslog_tcp, endpoint: "127.0.0.1:1514", encoding: syslog}
+pipelines:
+  - name: logs
+    signal: logs
+    generator: logs
+    profile: local
+    rate_unit: records_per_second
+    batch: {max_items: 100, max_bytes: 64KiB, flush_interval: 100ms}
+    queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+    exporters: [syslog]

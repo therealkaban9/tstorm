@@ -237,11 +237,14 @@ func validateExporter(path string, e Exporter) error {
 		if strings.TrimSpace(e.Path) == "" {
 			return invalid(path+".path", "is required for file exporter")
 		}
-	case "otlp_grpc":
+	case "otlp_grpc", "syslog_tcp":
 		host, port, err := net.SplitHostPort(e.Endpoint)
 		number, parseErr := strconv.ParseUint(port, 10, 16)
 		if err != nil || parseErr != nil || host == "" || number == 0 || strings.ContainsAny(host, "/@?# \t\r\n") {
-			return invalid(path+".endpoint", "expected gRPC host:port")
+			return invalid(path+".endpoint", "expected host:port")
+		}
+		if e.Type == "syslog_tcp" && (e.Auth != nil || e.TLS != nil) {
+			return invalid(path, "syslog_tcp supports plain TCP without credentials")
 		}
 	case "otlp_http", "prometheus_remote_write", "victoria_logs_jsonline", "victoria_metrics_jsonline", "loki", "elasticsearch":
 		endpoint, err := url.Parse(e.Endpoint)

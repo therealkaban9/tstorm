@@ -144,7 +144,20 @@ func AppendBody(dst []byte, style string, record Record) []byte {
 		dst = append(dst, " sequence="...)
 		dst = strconv.AppendUint(dst, record.Sequence, 10)
 	case "syslog":
-		dst = append(dst, "<14>1 "...)
+		priority := 14
+		switch record.Level {
+		case "TRACE", "DEBUG":
+			priority = 15
+		case "WARN":
+			priority = 12
+		case "ERROR":
+			priority = 11
+		case "FATAL":
+			priority = 10
+		}
+		dst = append(dst, '<')
+		dst = strconv.AppendInt(dst, int64(priority), 10)
+		dst = append(dst, ">1 "...)
 		dst = stamp.AppendFormat(dst, time.RFC3339)
 		dst = append(dst, " tstorm app - - - "...)
 		dst = append(dst, record.Message...)

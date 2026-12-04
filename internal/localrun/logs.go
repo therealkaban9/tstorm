@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"tstorm/internal/config"
@@ -32,27 +33,29 @@ var messages = [...]string{
 // Result separates scheduled load, misses, completed exports and unfinished work.
 type Result struct {
 	report.Metadata
-	Resources        report.Resources `json:"resources"`
-	RateUnit         string           `json:"rate_unit"`
-	TargetRate       *float64         `json:"target_rate,omitempty"`
-	AchievedRate     float64          `json:"achieved_rate"`
-	Enqueued         uint64           `json:"enqueued"`
-	ExportAttempts   uint64           `json:"export_attempts"`
-	QueuePeakBatches int              `json:"queue_peak_batches"`
-	QueuePeakBytes   int64            `json:"queue_peak_bytes"`
-	SchedulerLagNS   int64            `json:"scheduler_lag_max_ns"`
-	ExportP50NS      uint64           `json:"export_p50_upper_ns"`
-	ExportP95NS      uint64           `json:"export_p95_upper_ns"`
-	ExportP99NS      uint64           `json:"export_p99_upper_ns"`
-	Scheduled        uint64           `json:"scheduled"`
-	Generated        uint64           `json:"generated"`
-	Rejected         uint64           `json:"rejected"`
-	Accepted         uint64           `json:"accepted"`
-	Unknown          uint64           `json:"unknown"`
-	Missed           uint64           `json:"missed"`
-	Evicted          uint64           `json:"evicted"`
-	Remaining        uint64           `json:"remaining"`
-	Bytes            uint64           `json:"bytes"`
+	Resources         report.Resources `json:"resources"`
+	RateUnit          string           `json:"rate_unit"`
+	TargetRate        *float64         `json:"target_rate,omitempty"`
+	AchievedRate      float64          `json:"achieved_rate"`
+	GeneratedRate     float64          `json:"generated_rate"`
+	ExportAttemptRate float64          `json:"export_attempt_rate"`
+	Enqueued          uint64           `json:"enqueued"`
+	ExportAttempts    uint64           `json:"export_attempts"`
+	QueuePeakBatches  int              `json:"queue_peak_batches"`
+	QueuePeakBytes    int64            `json:"queue_peak_bytes"`
+	SchedulerLagNS    int64            `json:"scheduler_lag_max_ns"`
+	ExportP50NS       uint64           `json:"export_p50_upper_ns"`
+	ExportP95NS       uint64           `json:"export_p95_upper_ns"`
+	ExportP99NS       uint64           `json:"export_p99_upper_ns"`
+	Scheduled         uint64           `json:"scheduled"`
+	Generated         uint64           `json:"generated"`
+	Rejected          uint64           `json:"rejected"`
+	Accepted          uint64           `json:"accepted"`
+	Unknown           uint64           `json:"unknown"`
+	Missed            uint64           `json:"missed"`
+	Evicted           uint64           `json:"evicted"`
+	Remaining         uint64           `json:"remaining"`
+	Bytes             uint64           `json:"bytes"`
 }
 
 type localPlan struct {
@@ -81,13 +84,16 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 	}
 	dest := cfg.Exporters[p.Exporters[0]]
 	otlp := isOTLPLogExporter(dest.Type)
-	network := dest.Type == "victoria_logs_jsonline" || otlp
+	syslogTCP := dest.Type == "syslog_tcp"
+	network := dest.Type == "victoria_logs_jsonline" || otlp || syslogTCP
 	if !network && !slices.Contains([]string{"discard", "stdout", "file"}, dest.Type) {
-		return localPlan{}, fmt.Errorf("run logs supports discard, stdout, file, VictoriaLogs and OTLP")
+		return localPlan{}, fmt.Errorf("run logs supports discard, stdout, file, VictoriaLogs, OTLP and syslog TCP")
 	}
 	encoding := "ndjson"
 	if otlp {
 		encoding = "protobuf"
+	} else if syslogTCP {
+		encoding = "syslog"
 	}
 	gzipAllowed := dest.Type == "victoria_logs_jsonline" || dest.Type == "otlp_grpc"
 	if (dest.Encoding != "" && dest.Encoding != encoding) || (dest.Compression != "" && (!gzipAllowed || dest.Compression != "gzip")) {
@@ -97,6 +103,16 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, fmt.Errorf("log exporter and report must use different files")
 	}
 	g := cfg.Generators[p.Generator]
+	if syslogTCP {
+		for _, style := range g.Styles {
+			if style.Name != "syslog" {
+				return localPlan{}, fmt.Errorf("syslog_tcp requires the syslog style")
+			}
+		}
+		if g.MessageSize != (config.MessageSize{}) {
+			return localPlan{}, fmt.Errorf("syslog_tcp requires the default message size")
+		}
+	}
 	if g.Stacktrace != (config.Stacktrace{}) ||
 		g.Attributes != (config.Attributes{}) || g.Multiline != (config.Multiline{}) {
 		return localPlan{}, fmt.Errorf("local logs run supports the default stacktrace, attributes and multiline options")
@@ -219,6 +235,8 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 		result.Finish(finished, err, shutdown.TimedOut)
 		if elapsed := finished.Sub(started).Seconds(); elapsed > 0 {
 			result.AchievedRate = float64(result.Accepted) / elapsed
+			result.GeneratedRate = float64(result.Generated) / elapsed
+			result.ExportAttemptRate = float64(result.ExportAttempts) / elapsed
 		}
 		result.Resources.Observe()
 		if cfg.Report.Enabled && cfg.Report.Output != "" {
@@ -242,7 +260,7 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 		}
 		closeSink = typed.Close
 	} else {
-		sink, err = openLogSink(plan.exporter, cfg.Transport, stdout)
+		sink, err = openLogSink(plan.exporter, cfg.Transport, stdout, plan.workers)
 		if err != nil {
 			return result, err
 		}
@@ -274,6 +292,7 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 		workers[i] = logWorker{
 			styles: plan.styles, severities: plan.severities, messageSizer: plan.messageSizer, retry: retry, gzipEnabled: plan.exporter.Compression == "gzip", service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
 			maxBytes: plan.maxBatchBytes, interval: plan.pipeline.Batch.FlushInterval, send: send,
+			syslogTCP: plan.exporter.Type == "syslog_tcp",
 		}
 		worker := &workers[i]
 		handle := worker.process
@@ -344,7 +363,7 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 	return result, err
 }
 
-func openLogSink(spec config.Exporter, transport config.Transport, stdout io.Writer) (engine.EncodedSink, error) {
+func openLogSink(spec config.Exporter, transport config.Transport, stdout io.Writer, workers int) (engine.EncodedSink, error) {
 	switch spec.Type {
 	case "discard":
 		return exporter.Discard{}, nil
@@ -352,6 +371,8 @@ func openLogSink(spec config.Exporter, transport config.Transport, stdout io.Wri
 		return exporter.NewWriter(stdout), nil
 	case "file":
 		return exporter.NewFile(spec.Path)
+	case "syslog_tcp":
+		return exporter.NewSyslogTCP(spec.Endpoint, transport.Timeout, transport.Keepalive, min(workers, transport.MaxInFlight))
 	case "victoria_logs_jsonline":
 		return openVictoriaLogs(spec, transport)
 	default:
@@ -381,6 +402,7 @@ func openVictoriaLogs(spec config.Exporter, transport config.Transport) (*export
 }
 
 type logWorker struct {
+	syslogTCP                                     bool
 	messageSizer                                  logs.MessageSizer
 	severities                                    logs.Styles
 	retry                                         *exporter.RetryPolicy
@@ -409,9 +431,8 @@ func (w *logWorker) process(ctx context.Context, job scheduler.Batch) error {
 			return err
 		}
 		sequence := job.Sequence + uint64(i)
-		record := w.record(sequence, job.Timestamp)
 		previous := len(w.buffer)
-		data, err := logs.AppendNDJSON(w.buffer, record, w.maxBytes-1)
+		data, err := w.appendRecord(sequence, job.Timestamp)
 		if err != nil {
 			return err
 		}
@@ -441,12 +462,23 @@ func (w *logWorker) process(ctx context.Context, job scheduler.Batch) error {
 	return w.flush(ctx, w.buffer, count)
 }
 
-func (w *logWorker) record(sequence uint64, stamp time.Time) logs.Record {
-	record := logs.Record{
-		Timestamp: stamp, Level: w.severities.Select(w.seed^0x9e3779b97f4a7c15, sequence), Service: w.service,
-		Message:  messages[(sequence^w.seed)%uint64(len(messages))],
-		Sequence: sequence, HasSequence: true,
+func (w *logWorker) appendRecord(sequence uint64, stamp time.Time) ([]byte, error) {
+	if !w.syslogTCP {
+		return logs.AppendNDJSON(w.buffer, w.record(sequence, stamp), w.maxBytes-1)
 	}
+	w.body = logs.AppendBody(w.body[:0], "syslog", w.baseRecord(sequence, stamp))
+	var prefix [24]byte
+	frame := strconv.AppendInt(prefix[:0], int64(len(w.body)), 10)
+	if len(frame)+1+len(w.body) > w.maxBytes {
+		return w.buffer, fmt.Errorf("generated syslog frame exceeds batch limit")
+	}
+	data := append(w.buffer, frame...)
+	data = append(data, ' ')
+	return append(data, w.body...), nil
+}
+
+func (w *logWorker) record(sequence uint64, stamp time.Time) logs.Record {
+	record := w.baseRecord(sequence, stamp)
 	if size := w.messageSizer.Size(w.seed, sequence); size > 0 {
 		w.body = logs.SizedMessage(w.body[:0], record.Message, size)
 		record.Message = string(w.body)
@@ -455,6 +487,14 @@ func (w *logWorker) record(sequence uint64, stamp time.Time) logs.Record {
 		record.Message = string(w.body)
 	}
 	return record
+}
+
+func (w *logWorker) baseRecord(sequence uint64, stamp time.Time) logs.Record {
+	return logs.Record{
+		Timestamp: stamp, Level: w.severities.Select(w.seed^0x9e3779b97f4a7c15, sequence), Service: w.service,
+		Message:  messages[(sequence^w.seed)%uint64(len(messages))],
+		Sequence: sequence, HasSequence: true,
+	}
 }
 
 func (w *logWorker) flush(ctx context.Context, payload []byte, count int) error {
