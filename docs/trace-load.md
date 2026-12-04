@@ -41,10 +41,10 @@ Closed-loop ограничен параллелизмом и временем. �
 
 ```sh
 make build sandbox-tempo-up
+make test-tempo
 export TSTORM_TRACE_ENDPOINT=http://127.0.0.1:14318/v1/traces
 export TSTORM_TRACE_NAMESPACE="$(uuidgen)"
 ./bin/tstorm run traces --config configs/examples/trace-load/constant.yaml --duration 10s --rate 5000
-make test-tempo
 make sandbox-tempo-down
 ```
 
