@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	metricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	otlp "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/protobuf/proto"
 
@@ -154,6 +155,16 @@ func openTraceSink(plan tracePlan, transport config.Transport) (traceSink, error
 	if target.Type == "discard" {
 		return discardTraces{}, nil
 	}
+	return openOTLPSink(target, transport, plan.maxBytes)
+}
+
+type otlpSink interface {
+	SendMetrics(context.Context, *metricspb.ExportMetricsServiceRequest, int) (engine.ExportResult, error)
+	traceSink
+	logsOTLPSink
+}
+
+func openOTLPSink(target config.Exporter, transport config.Transport, maxBytes int) (otlpSink, error) {
 	tlsConfig, err := configuredTLS(target.TLS)
 	if err != nil {
 		return nil, err
@@ -164,7 +175,7 @@ func openTraceSink(plan tracePlan, transport config.Transport) (traceSink, error
 	}
 	if target.Type == "otlp_grpc" {
 		return exporter.NewGRPC(exporter.GRPCOptions{Endpoint: target.Endpoint, Timeout: transport.Timeout, Keepalive: transport.Keepalive,
-			MaxInFlight: transport.MaxInFlight, MaxMessageBytes: plan.maxBytes, TLSConfig: tlsConfig,
+			MaxInFlight: transport.MaxInFlight, MaxMessageBytes: maxBytes, TLSConfig: tlsConfig,
 			Insecure: target.TLS != nil && !target.TLS.Enabled, BearerToken: token, Gzip: target.Compression == "gzip"})
 	}
 	headers := make(http.Header)
@@ -173,7 +184,7 @@ func openTraceSink(plan tracePlan, transport config.Transport) (traceSink, error
 	}
 	return exporter.NewOTLPHTTP(exporter.HTTPOptions{Endpoint: target.Endpoint, Timeout: transport.Timeout, DialTimeout: transport.Timeout,
 		IdleTimeout: max(transport.Keepalive, time.Second), MaxInFlight: transport.MaxInFlight, MaxResponseBytes: 64 << 10, Header: headers,
-		TLSConfig: tlsConfig, HTTP2: true}, plan.maxBytes)
+		TLSConfig: tlsConfig, HTTP2: true}, maxBytes)
 }
 
 type TraceResult struct {

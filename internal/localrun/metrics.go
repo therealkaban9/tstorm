@@ -40,16 +40,21 @@ func makePushPlan(cfg config.Scenario) (pushPlan, error) {
 		return pushPlan{}, fmt.Errorf("scalar metrics push requires one worker and one exporter")
 	}
 	e := cfg.Exporters[p.Exporters[0]]
-	if e.Type != "discard" && e.Type != "prometheus_remote_write" {
-		return pushPlan{}, fmt.Errorf("run metrics supports discard and prometheus_remote_write")
+	if e.Type != "discard" && e.Type != "prometheus_remote_write" && e.Type != "otlp_http" && e.Type != "otlp_grpc" {
+		return pushPlan{}, fmt.Errorf("run metrics supports discard, prometheus_remote_write and OTLP")
 	}
 	if e.Type == "prometheus_remote_write" && ((e.Version != "" && e.Version != "1.0") ||
 		(e.Compression != "" && e.Compression != "snappy") || (e.Encoding != "" && e.Encoding != "protobuf")) {
 		return pushPlan{}, fmt.Errorf("remote write requires version 1.0 with protobuf and Snappy")
 	}
-	if e.TLS != nil && (e.TLS.CAFile != "" || e.TLS.InsecureSkipVerify) {
+	if e.Type == "prometheus_remote_write" && e.TLS != nil && (e.TLS.CAFile != "" || e.TLS.InsecureSkipVerify) {
 		return pushPlan{}, fmt.Errorf("scalar metrics push uses the system TLS trust store")
 	}
+	if isOTLPLogExporter(e.Type) && ((e.Encoding != "" && e.Encoding != "protobuf") ||
+		(e.Compression != "" && (e.Type != "otlp_grpc" || e.Compression != "gzip"))) {
+		return pushPlan{}, fmt.Errorf("unsupported OTLP metric encoding or compression")
+	}
+
 	if cfg.Observability.Metrics.Enabled || cfg.Observability.Health.Enabled || cfg.Observability.Pprof.Enabled ||
 		cfg.Runtime.GOMAXPROCS != 0 || cfg.Report.Enabled {
 		return pushPlan{}, fmt.Errorf("scalar metrics push supports the final stderr summary")
@@ -88,6 +93,7 @@ func CheckMetrics(cfg config.Scenario) error {
 }
 
 type metricSlot struct {
+	model  metrics.Series
 	series metrics.RemoteSeries
 	kind   metrics.Kind
 	last   int64
@@ -133,7 +139,7 @@ func runMetrics(ctx context.Context, cfg config.Scenario, budget *engine.QueueBu
 			if err != nil {
 				return result, err
 			}
-			slots = append(slots, metricSlot{series: series, kind: f.Family.Kind})
+			slots = append(slots, metricSlot{model: point.Series, series: series, kind: f.Family.Kind})
 		}
 	}
 	var sink engine.EncodedSink = exporter.Discard{}
@@ -151,6 +157,17 @@ func runMetrics(ctx context.Context, cfg config.Scenario, budget *engine.QueueBu
 			return result, err
 		}
 	}
+	var otlp otlpSink
+	closeSink := sink.Close
+	if isOTLPLogExporter(plan.target.Type) {
+		otlp, err = openOTLPSink(plan.target, cfg.Transport, plan.maxBytes)
+		if err != nil {
+			return result, err
+		}
+		closeSink = otlp.Close
+	}
+	started := time.Now().UnixMilli()
+
 	var worker MetricsResult
 	var payload []byte
 	chunk := min(plan.pipeline.Batch.MaxItems, plan.maxBytes/128)
@@ -191,23 +208,29 @@ func runMetrics(ctx context.Context, cfg config.Scenario, budget *engine.QueueBu
 			if count == 0 {
 				continue
 			}
-			for _, index := range touched {
-				batch = append(batch, slots[index].series)
+			var send func(context.Context) (engine.ExportResult, error)
+			if otlp != nil {
+				req := scalarOTLPRequest(cfg.Metadata.Name, started, slots, touched)
+				send = func(ctx context.Context) (engine.ExportResult, error) { return otlp.SendMetrics(ctx, req, count) }
+			} else {
+				for _, index := range touched {
+					batch = append(batch, slots[index].series)
+				}
+				data, err := encoder.Encode(payload[:0], batch)
+				clear(batch)
+				batch = batch[:0]
+				if err != nil {
+					return err
+				}
+				payload = data
+				send = func(ctx context.Context) (engine.ExportResult, error) { return sink.Send(ctx, data, count) }
 			}
-			data, err := encoder.Encode(payload[:0], batch)
-			clear(batch)
-			batch = batch[:0]
 			for _, index := range touched {
 				slots[index].series.Samples = slots[index].series.Samples[:0]
 			}
 			touched = touched[:0]
-			if err != nil {
-				return err
-			}
-			payload = data
-			attempt, err := exporter.ExportWithRetry(ctx, policy, func(ctx context.Context) (engine.ExportResult, error) {
-				return sink.Send(ctx, data, count)
-			})
+			attempt, err := exporter.ExportWithRetry(ctx, policy, send)
+
 			worker.Attempts += attempt.Attempts
 			worker.Accepted += uint64(attempt.Result.Accepted)
 			worker.Rejected += uint64(attempt.Result.Rejected)
@@ -233,7 +256,7 @@ func runMetrics(ctx context.Context, cfg config.Scenario, budget *engine.QueueBu
 					return 0, err
 				}, func(t scheduler.Tick) { result.Scheduled += t.Planned; result.Missed += t.Missed })
 		},
-		Close: sink.Close,
+		Close: closeSink,
 	})
 	result.Generated, result.Accepted, result.Rejected, result.Unknown = worker.Generated, worker.Accepted, worker.Rejected, worker.Unknown
 	result.TimestampDrops, result.Attempts = worker.TimestampDrops, worker.Attempts

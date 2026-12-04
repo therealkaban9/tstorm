@@ -45,6 +45,7 @@ type Result struct {
 	ExportP99NS      uint64           `json:"export_p99_upper_ns"`
 	Scheduled        uint64           `json:"scheduled"`
 	Generated        uint64           `json:"generated"`
+	Rejected         uint64           `json:"rejected"`
 	Accepted         uint64           `json:"accepted"`
 	Unknown          uint64           `json:"unknown"`
 	Missed           uint64           `json:"missed"`
@@ -76,11 +77,17 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, fmt.Errorf("local logs run requires one exporter")
 	}
 	dest := cfg.Exporters[p.Exporters[0]]
-	network := dest.Type == "victoria_logs_jsonline"
+	otlp := isOTLPLogExporter(dest.Type)
+	network := dest.Type == "victoria_logs_jsonline" || otlp
 	if !network && !slices.Contains([]string{"discard", "stdout", "file"}, dest.Type) {
-		return localPlan{}, fmt.Errorf("run logs supports discard, stdout, file and victoria_logs_jsonline")
+		return localPlan{}, fmt.Errorf("run logs supports discard, stdout, file, VictoriaLogs and OTLP")
 	}
-	if (dest.Encoding != "" && dest.Encoding != "ndjson") || (dest.Compression != "" && (!network || dest.Compression != "gzip")) {
+	encoding := "ndjson"
+	if otlp {
+		encoding = "protobuf"
+	}
+	gzipAllowed := dest.Type == "victoria_logs_jsonline" || dest.Type == "otlp_grpc"
+	if (dest.Encoding != "" && dest.Encoding != encoding) || (dest.Compression != "" && (!gzipAllowed || dest.Compression != "gzip")) {
 		return localPlan{}, fmt.Errorf("unsupported log encoding or compression")
 	}
 	if dest.Type == "file" && cfg.Report.Enabled && cfg.Report.Output != "" && sameFile(dest.Path, cfg.Report.Output) {
@@ -202,9 +209,21 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 	if err != nil {
 		return result, err
 	}
-	sink, err := openLogSink(plan.exporter, cfg.Transport, stdout)
-	if err != nil {
-		return result, err
+	var sink engine.EncodedSink
+	var typed logsOTLPSink
+	var closeSink func(context.Context) error
+	if isOTLPLogExporter(plan.exporter.Type) {
+		typed, err = openOTLPSink(plan.exporter, cfg.Transport, plan.maxBatchBytes)
+		if err != nil {
+			return result, err
+		}
+		closeSink = typed.Close
+	} else {
+		sink, err = openLogSink(plan.exporter, cfg.Transport, stdout)
+		if err != nil {
+			return result, err
+		}
+		closeSink = sink.Close
 	}
 	writeGate := make(chan struct{}, 1)
 	send := func(ctx context.Context, data []byte, count int) (engine.ExportResult, error) {
@@ -229,7 +248,12 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 			styles: plan.styles, retry: retry, gzipEnabled: plan.exporter.Compression == "gzip", service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
 			maxBytes: plan.maxBatchBytes, interval: plan.pipeline.Batch.FlushInterval, send: send,
 		}
-		handlers[i] = workers[i].process
+		if typed == nil {
+			handlers[i] = workers[i].process
+		} else {
+			worker := &workers[i]
+			handlers[i] = func(ctx context.Context, job scheduler.Batch) error { return worker.processOTLP(ctx, job, typed) }
+		}
 	}
 	nextSample := started.Add(cfg.Report.Interval)
 	shutdown, err = engine.RunLifecycle(ctx, queue, handlers, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
@@ -257,13 +281,14 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 					}
 				})
 		},
-		Close: sink.Close,
+		Close: closeSink,
 	})
 	var latency report.Latency
 	for i := range workers {
 		worker := &workers[i]
 		result.Generated += worker.generated
 		result.Accepted += worker.accepted
+		result.Rejected += worker.rejected
 		result.Unknown += worker.unknown
 		result.Bytes += worker.bytes
 		result.ExportAttempts += worker.attempts
@@ -273,7 +298,7 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 	result.ExportP50NS = latency.QuantileUpperNS(50)
 	result.ExportP95NS = latency.QuantileUpperNS(95)
 	result.ExportP99NS = latency.QuantileUpperNS(99)
-	result.Remaining = result.Scheduled - result.Missed - result.Evicted - result.Accepted - result.Unknown
+	result.Remaining = result.Scheduled - result.Missed - result.Evicted - result.Accepted - result.Rejected - result.Unknown
 	return result, err
 }
 
@@ -314,21 +339,21 @@ func openVictoriaLogs(spec config.Exporter, transport config.Transport) (*export
 }
 
 type logWorker struct {
-	retry                               *exporter.RetryPolicy
-	gzipEnabled                         bool
-	compressor                          *gzip.Writer
-	compressed                          bytes.Buffer
-	styles                              logs.Styles
-	body                                []byte
-	service                             string
-	seed                                uint64
-	maxItems, maxBytes                  int
-	interval                            time.Duration
-	send                                func(context.Context, []byte, int) (engine.ExportResult, error)
-	buffer                              []byte
-	generated, accepted, unknown, bytes uint64
-	attempts                            uint64
-	latency                             report.Latency
+	retry                                         *exporter.RetryPolicy
+	gzipEnabled                                   bool
+	compressor                                    *gzip.Writer
+	compressed                                    bytes.Buffer
+	styles                                        logs.Styles
+	body                                          []byte
+	service                                       string
+	seed                                          uint64
+	maxItems, maxBytes                            int
+	interval                                      time.Duration
+	send                                          func(context.Context, []byte, int) (engine.ExportResult, error)
+	buffer                                        []byte
+	generated, accepted, rejected, unknown, bytes uint64
+	attempts                                      uint64
+	latency                                       report.Latency
 }
 
 func (w *logWorker) process(ctx context.Context, job scheduler.Batch) error {
@@ -340,15 +365,7 @@ func (w *logWorker) process(ctx context.Context, job scheduler.Batch) error {
 			return err
 		}
 		sequence := job.Sequence + uint64(i)
-		record := logs.Record{
-			Timestamp: job.Timestamp, Level: "INFO", Service: w.service,
-			Message:  messages[(sequence^w.seed)%uint64(len(messages))],
-			Sequence: sequence, HasSequence: true,
-		}
-		if style := w.styles.Select(w.seed, sequence); style != "json" {
-			w.body = logs.AppendBody(w.body[:0], style, record)
-			record.Message = string(w.body)
-		}
+		record := w.record(sequence, job.Timestamp)
 		previous := len(w.buffer)
 		data, err := logs.AppendNDJSON(w.buffer, record, w.maxBytes-1)
 		if err != nil {
@@ -378,6 +395,19 @@ func (w *logWorker) process(ctx context.Context, job scheduler.Batch) error {
 		}
 	}
 	return w.flush(ctx, w.buffer, count)
+}
+
+func (w *logWorker) record(sequence uint64, stamp time.Time) logs.Record {
+	record := logs.Record{
+		Timestamp: stamp, Level: "INFO", Service: w.service,
+		Message:  messages[(sequence^w.seed)%uint64(len(messages))],
+		Sequence: sequence, HasSequence: true,
+	}
+	if style := w.styles.Select(w.seed, sequence); style != "json" {
+		w.body = logs.AppendBody(w.body[:0], style, record)
+		record.Message = string(w.body)
+	}
+	return record
 }
 
 func (w *logWorker) flush(ctx context.Context, payload []byte, count int) error {

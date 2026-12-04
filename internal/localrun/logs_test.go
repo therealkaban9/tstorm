@@ -79,7 +79,7 @@ func TestCheckLogsRefusesNetworkExporter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Exporters["discard"] = config.Exporter{Type: "otlp_http", Endpoint: "http://127.0.0.1:1/"}
+	cfg.Exporters["discard"] = config.Exporter{Type: "loki", Endpoint: "http://127.0.0.1:1/"}
 	if err := CheckLogs(cfg); err == nil {
 		t.Fatal("local run accepted a network exporter")
 	}

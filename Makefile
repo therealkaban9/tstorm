@@ -118,8 +118,8 @@ test-victoriametrics:
 	TSTORM_VICTORIAMETRICS_URL="$(TSTORM_VICTORIAMETRICS_URL)" $(GO) test -tags=e2e -count=1 -run=TestVictoriaMetricsStores ./internal/sandboxtest
 
 TSTORM_TEMPO_URL ?= http://127.0.0.1:3200
-TSTORM_TEMPO_GRPC ?= 127.0.0.1:4317
-TSTORM_TEMPO_HTTP ?= http://127.0.0.1:4318/v1/traces
+TSTORM_TEMPO_GRPC ?= 127.0.0.1:14317
+TSTORM_TEMPO_HTTP ?= http://127.0.0.1:14318/v1/traces
 
 .PHONY: sandbox-tempo-up sandbox-tempo-down test-tempo
 
@@ -144,3 +144,17 @@ sandbox-victorialogs-down:
 
 test-victorialogs:
 	TSTORM_VICTORIALOGS_URL="$(TSTORM_VICTORIALOGS_URL)" $(GO) test -tags=e2e -count=1 -run=TestVictoriaLogsStoresGeneratedRecords ./internal/sandboxtest
+
+TSTORM_COLLECTOR_URL ?= http://127.0.0.1:4318
+TSTORM_COLLECTOR_HEALTH ?= http://127.0.0.1:13133
+
+.PHONY: sandbox-collector-up sandbox-collector-down test-collector
+
+sandbox-collector-up:
+	$(DOCKER) compose --profile collector up -d
+
+sandbox-collector-down:
+	$(DOCKER) compose --profile collector down
+
+test-collector:
+	TSTORM_COLLECTOR_URL="$(TSTORM_COLLECTOR_URL)" TSTORM_COLLECTOR_HEALTH="$(TSTORM_COLLECTOR_HEALTH)" TSTORM_VICTORIAMETRICS_URL="$(TSTORM_VICTORIAMETRICS_URL)" TSTORM_VICTORIALOGS_URL="$(TSTORM_VICTORIALOGS_URL)" TSTORM_TEMPO_URL="$(TSTORM_TEMPO_URL)" $(GO) test -tags=e2e -count=1 -run=TestCollectorRoutesGeneratedTelemetry ./internal/sandboxtest

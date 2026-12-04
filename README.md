@@ -144,3 +144,16 @@ make sandbox-victorialogs-down
 Метрики, логи и трейсы работают независимо и используют общий бюджет очередей.
 Сводка в stderr содержит результат по каждому pipeline. Для общего бюджета
 доступны политики `drop_newest`, `drop_oldest` и `fail`.
+
+## Сценарий через OpenTelemetry Collector
+
+```sh
+make sandbox-collector-up
+./bin/tstorm run mixed --config configs/examples/mixed-collector.yaml
+make test-collector
+make sandbox-collector-down
+```
+
+Collector принимает OTLP HTTP на `4318` и OTLP gRPC на `4317`. Проверка читает
+метрики из VictoriaMetrics, логи из VictoriaLogs и трейсы по ID из Tempo.
+Прямые OTLP-порты Tempo на хосте — `14318` и `14317`.
