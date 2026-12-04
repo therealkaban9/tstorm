@@ -105,6 +105,11 @@ func NewHTTP(options HTTPOptions) (*HTTP, error) {
 // Send reports transport success separately from record acknowledgement.
 // An HTTP success status alone leaves all record outcomes Unknown.
 func (h *HTTP) Send(ctx context.Context, payload []byte, count int) (engine.ExportResult, error) {
+	return h.send(ctx, payload, count, nil)
+}
+
+func (h *HTTP) send(ctx context.Context, payload []byte, count int, acknowledge func(io.Reader) (int64, error)) (engine.ExportResult, error) {
+
 	waitCtx, cancel := context.WithTimeout(ctx, h.timeout)
 	defer cancel()
 	select {
@@ -131,17 +136,29 @@ func (h *HTTP) Send(ctx context.Context, payload []byte, count int) (engine.Expo
 
 	// Count encoded request bytes for exchanges returning a response.
 	result.Bytes = int64(len(payload))
-	read, readErr := io.Copy(io.Discard, io.LimitReader(response.Body, h.maxResponse+1))
+	reader := &io.LimitedReader{R: response.Body, N: h.maxResponse + 1}
+	var rejected int64
+	var ackErr error
+	if acknowledge != nil && response.StatusCode == http.StatusOK {
+		rejected, ackErr = acknowledge(reader)
+	}
+	_, readErr := io.Copy(io.Discard, reader)
 	closeErr := response.Body.Close()
 	var statusErr error
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		statusErr = &HTTPStatus{Code: response.StatusCode, RetryAfter: response.Header.Get("Retry-After")}
 	}
 	var limitErr error
-	if read > h.maxResponse {
+	if reader.N == 0 {
 		limitErr = ErrHTTPResponseLimit
 	}
-	return result, errors.Join(statusErr, readErr, closeErr, limitErr)
+	if err := errors.Join(statusErr, readErr, closeErr, limitErr, ackErr); err != nil {
+		return result, err
+	}
+	if acknowledge != nil && response.StatusCode == http.StatusOK {
+		return otlpAck(count, rejected, len(payload))
+	}
+	return result, nil
 }
 
 func (h *HTTP) Close(context.Context) error {
