@@ -57,6 +57,7 @@ type Result struct {
 
 type localPlan struct {
 	styles        logs.Styles
+	severities    logs.Styles
 	scheduler     scheduler.Settings
 	profile       scheduler.LoadProfile
 	queueRecords  int
@@ -95,9 +96,9 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, fmt.Errorf("log exporter and report must use different files")
 	}
 	g := cfg.Generators[p.Generator]
-	if len(g.Severity) > 0 || g.MessageSize != (config.MessageSize{}) || g.Stacktrace != (config.Stacktrace{}) ||
+	if g.MessageSize != (config.MessageSize{}) || g.Stacktrace != (config.Stacktrace{}) ||
 		g.Attributes != (config.Attributes{}) || g.Multiline != (config.Multiline{}) {
-		return localPlan{}, fmt.Errorf("local logs run supports the default severity and message size options")
+		return localPlan{}, fmt.Errorf("local logs run supports the default message size, stacktrace, attributes and multiline options")
 	}
 	if cfg.Transport.Retry.Enabled && !network {
 		return localPlan{}, fmt.Errorf("local log exporters do not support retries")
@@ -107,6 +108,11 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		weights = append(weights, logs.StyleWeight{Name: style.Name, Weight: style.Weight})
 	}
 	styles, err := logs.NewStyles(weights)
+	if err != nil {
+		return localPlan{}, err
+	}
+
+	severities, err := logs.NewSeverities(g.Severity)
 	if err != nil {
 		return localPlan{}, err
 	}
@@ -140,7 +146,7 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, fmt.Errorf("worker buffers exceed the configured memory budget")
 	}
 	return localPlan{
-		styles: styles,
+		styles: styles, severities: severities,
 		scheduler: scheduler.Settings{
 			Duration: cfg.Runtime.Duration, Resolution: min(cfg.Scheduler.Resolution, p.Batch.FlushInterval),
 			MaxCatchup: min(cfg.Scheduler.MaxCatchupBurst, queueRecords),
@@ -247,7 +253,7 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 	var lastEvicted uint64
 	for i := range workers {
 		workers[i] = logWorker{
-			styles: plan.styles, retry: retry, gzipEnabled: plan.exporter.Compression == "gzip", service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
+			styles: plan.styles, severities: plan.severities, retry: retry, gzipEnabled: plan.exporter.Compression == "gzip", service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
 			maxBytes: plan.maxBatchBytes, interval: plan.pipeline.Batch.FlushInterval, send: send,
 		}
 		worker := &workers[i]
@@ -356,6 +362,7 @@ func openVictoriaLogs(spec config.Exporter, transport config.Transport) (*export
 }
 
 type logWorker struct {
+	severities                                    logs.Styles
 	retry                                         *exporter.RetryPolicy
 	gzipEnabled                                   bool
 	compressor                                    *gzip.Writer
@@ -416,7 +423,7 @@ func (w *logWorker) process(ctx context.Context, job scheduler.Batch) error {
 
 func (w *logWorker) record(sequence uint64, stamp time.Time) logs.Record {
 	record := logs.Record{
-		Timestamp: stamp, Level: "INFO", Service: w.service,
+		Timestamp: stamp, Level: w.severities.Select(w.seed^0x9e3779b97f4a7c15, sequence), Service: w.service,
 		Message:  messages[(sequence^w.seed)%uint64(len(messages))],
 		Sequence: sequence, HasSequence: true,
 	}

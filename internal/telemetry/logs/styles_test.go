@@ -75,3 +75,28 @@ func BenchmarkSyntheticStacktrace(b *testing.B) {
 		dst = AppendBody(dst[:0], "java.stacktrace", record)
 	}
 }
+
+func TestSeverityWeights(t *testing.T) {
+	levels, err := NewSeverities(map[string]float64{"debug": 0, "info": 3, "error": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failures int
+	for sequence := range uint64(4096) {
+		switch level := levels.Select(17, sequence); level {
+		case "ERROR":
+			failures++
+		case "INFO":
+		default:
+			t.Fatalf("unexpected severity %q", level)
+		}
+	}
+	if failures < 900 || failures > 1150 {
+		t.Fatalf("error severity count = %d, want approximately 1024", failures)
+	}
+	for _, values := range []map[string]float64{{"warn": 0}, {"warning": 1}, {"warn": -1}} {
+		if _, err := NewSeverities(values); err == nil {
+			t.Fatalf("accepted invalid weights %v", values)
+		}
+	}
+}

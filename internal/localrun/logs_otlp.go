@@ -60,7 +60,7 @@ func (w *logWorker) processOTLP(ctx context.Context, job scheduler.Batch, sink l
 			return err
 		}
 		r := w.record(job.Sequence+uint64(i), job.Timestamp)
-		record := &logdata.LogRecord{TimeUnixNano: uint64(r.Timestamp.UnixNano()), SeverityNumber: logdata.SeverityNumber_SEVERITY_NUMBER_INFO, SeverityText: r.Level,
+		record := &logdata.LogRecord{TimeUnixNano: uint64(r.Timestamp.UnixNano()), SeverityNumber: logdata.SeverityNumber(logdata.SeverityNumber_value["SEVERITY_NUMBER_"+r.Level]), SeverityText: r.Level,
 			Body: &common.AnyValue{Value: &common.AnyValue_StringValue{StringValue: r.Message}}}
 		wireSize := 1 + protowire.SizeBytes(proto.Size(record))
 		w.generated++

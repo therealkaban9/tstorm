@@ -23,6 +23,9 @@ func TestRunLogsWritesBoundedNDJSON(t *testing.T) {
 	}
 	cfg.Runtime.Duration = 20 * time.Millisecond
 	cfg.Runtime.Workers = 2
+	generator := cfg.Generators["logs"]
+	generator.Severity = map[string]float64{"warn": 1}
+	cfg.Generators["logs"] = generator
 	cfg.Report.Enabled = true
 	cfg.Report.Output = filepath.Join(t.TempDir(), "report.json")
 	cfg.Profiles["local"] = config.Profile{Type: "constant", Rate: 1000}
@@ -56,8 +59,9 @@ func TestRunLogsWritesBoundedNDJSON(t *testing.T) {
 		var record struct {
 			Sequence uint64 `json:"sequence"`
 			Message  string `json:"message"`
+			Level    string `json:"level"`
 		}
-		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil || record.Message == "" {
+		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil || record.Message == "" || record.Level != "WARN" {
 			t.Fatalf("record=%+v err=%v line=%s", record, err, scanner.Bytes())
 		}
 		if seen[record.Sequence] {

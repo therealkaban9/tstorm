@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"tstorm/internal/telemetry/logs"
 )
 
 // Validate checks scenario semantics before the runner allocates resources or opens sockets.
@@ -201,6 +203,11 @@ func validateGenerator(path string, g Generator, maxSeries int) error {
 		t.MinDepth <= 0 || t.MaxDepth < t.MinDepth || t.MinSpans <= 0 || t.MaxSpans < t.MinSpans || t.MaxChildren <= 0) {
 		return invalid(path+".topology", "invalid topology or bounds")
 	}
+	if len(g.Severity) != 0 {
+		if _, err := logs.NewSeverities(g.Severity); err != nil {
+			return invalid(path+".severity", err.Error())
+		}
+	}
 	for i, style := range g.Styles {
 		if style.Name == "" || !nonnegative(style.Weight) {
 			return invalid(fmt.Sprintf("%s.styles[%d]", path, i), "invalid style name or weight")
@@ -292,7 +299,7 @@ func validatePipelines(cfg Scenario) error {
 			return invalid(path+".generator", "unknown generator")
 		}
 		if (p.Signal == "metrics") != (g.Type == "prometheus") ||
-			(p.Signal != "logs" && len(g.Styles) > 0) ||
+			(p.Signal != "logs" && (len(g.Styles) > 0 || len(g.Severity) > 0)) ||
 			(p.Signal != "traces" && (g.Topology.Type != "" || len(g.Providers) > 0)) {
 			return invalid(path+".generator", "generator is incompatible with signal")
 		}

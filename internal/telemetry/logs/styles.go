@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -33,23 +34,54 @@ func NewStyles(weights []StyleWeight) (Styles, error) {
 	if len(weights) == 0 {
 		weights = []StyleWeight{{"json", 1}}
 	}
+	return newWeights(weights, styles)
+}
+
+// NewSeverities compiles a deterministic severity distribution.
+func NewSeverities(weights map[string]float64) (Styles, error) {
+	if len(weights) == 0 {
+		return Styles{weights: []StyleWeight{{"INFO", 1}}, total: 1}, nil
+	}
+	names := []string{"DEBUG", "ERROR", "FATAL", "INFO", "TRACE", "WARN"}
+	ordered := make([]StyleWeight, 0, len(weights))
+	seen := 0
+	for _, name := range names {
+		weight, ok := weights[strings.ToLower(name)]
+		if !ok {
+			continue
+		}
+		seen++
+		if weight != 0 {
+			ordered = append(ordered, StyleWeight{name, weight})
+		}
+	}
+	if seen != len(weights) {
+		return Styles{}, fmt.Errorf("unknown log severity")
+	}
+	return newWeights(ordered, names)
+}
+
+func newWeights(weights []StyleWeight, names []string) (Styles, error) {
 	var s Styles
 	seen := make(map[string]bool, len(weights))
 	for _, entry := range weights {
-		if _, ok := slices.BinarySearch(styles, entry.Name); !ok || seen[entry.Name] || !(entry.Weight > 0) || math.IsInf(entry.Weight, 0) {
-			return Styles{}, fmt.Errorf("invalid log style or weight for %q", entry.Name)
+		if _, ok := slices.BinarySearch(names, entry.Name); !ok || seen[entry.Name] || !(entry.Weight > 0) || math.IsInf(entry.Weight, 0) {
+			return Styles{}, fmt.Errorf("invalid log name or weight for %q", entry.Name)
 		}
 		seen[entry.Name] = true
 		s.total += entry.Weight
 		s.weights = append(s.weights, StyleWeight{entry.Name, s.total})
 	}
-	if math.IsInf(s.total, 0) {
-		return Styles{}, fmt.Errorf("combined style weight is too large")
+	if s.total <= 0 || math.IsInf(s.total, 0) {
+		return Styles{}, fmt.Errorf("combined log weight must be positive and finite")
 	}
 	return s, nil
 }
 
 func (s Styles) Select(seed, sequence uint64) string {
+	if len(s.weights) == 0 {
+		return "INFO"
+	}
 	if len(s.weights) == 1 {
 		return s.weights[0].Name
 	}
