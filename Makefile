@@ -217,3 +217,7 @@ sandbox-faults-down:
 
 test-faults:
 	TSTORM_TOXIPROXY_URL="$(TSTORM_TOXIPROXY_URL)" TSTORM_TOXIPROXY_LOGS_URL="$(TSTORM_TOXIPROXY_LOGS_URL)" $(GO) test -tags=e2e -count=1 -run=TestProxyFailureBoundsRetries ./internal/sandboxtest
+
+.PHONY: trace-soak-local
+trace-soak-local: build
+	sh deployments/sandbox/trace-soak.sh "$(BIN)"
