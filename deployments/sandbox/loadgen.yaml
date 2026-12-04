@@ -1,0 +1,52 @@
+apiVersion: tstorm/v1
+kind: Scenario
+metadata:
+  name: sandbox-loadgen
+runtime:
+  duration: 2m
+profiles:
+  local: {type: constant, rate: 100}
+generators:
+  metrics:
+    type: prometheus
+    cardinality: {active_series: 20}
+  logs:
+    type: synthetic
+    styles:
+      - {name: json, weight: 1}
+  traces:
+    type: synthetic
+    topology: {type: chain, min_depth: 2, max_depth: 3, min_spans: 2, max_spans: 3, max_children: 1}
+exporters:
+  metrics-otlp: {type: otlp_http, endpoint: "http://collector:4318/v1/metrics"}
+  logs-otlp: {type: otlp_http, endpoint: "http://collector:4318/v1/logs"}
+  traces-otlp: {type: otlp_http, endpoint: "http://collector:4318/v1/traces"}
+pipelines:
+  - name: metrics
+    signal: metrics
+    generator: metrics
+    profile: local
+    rate_unit: samples_per_second
+    batch: {max_items: 100, max_bytes: 64KiB, flush_interval: 100ms}
+    queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+    exporters: [metrics-otlp]
+  - name: logs
+    signal: logs
+    generator: logs
+    profile: local
+    rate_unit: records_per_second
+    batch: {max_items: 100, max_bytes: 64KiB, flush_interval: 100ms}
+    queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+    exporters: [logs-otlp]
+  - name: traces
+    signal: traces
+    generator: traces
+    profile: local
+    rate_unit: traces_per_second
+    batch: {max_items: 100, max_bytes: 64KiB, flush_interval: 100ms}
+    queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+    exporters: [traces-otlp]
+
+observability:
+  metrics: {enabled: true, listen: "0.0.0.0:9090", path: /metrics}
+  health: {enabled: true}

@@ -1,0 +1,40 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: tstorm-prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 1s
+
+  - name: VictoriaMetrics
+    type: prometheus
+    uid: tstorm-victoriametrics
+    access: proxy
+    url: http://victoriametrics:8428
+    editable: false
+
+  - name: VictoriaLogs
+    type: victoriametrics-logs-datasource
+    uid: tstorm-victorialogs
+    access: proxy
+    url: http://victorialogs:9428
+    editable: false
+
+  - name: Tempo
+    type: tempo
+    uid: tstorm-tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+
+  - name: VictoriaTraces
+    type: jaeger
+    uid: tstorm-victoriatraces
+    access: proxy
+    url: http://victoriatraces:10428/select/jaeger
+    editable: false

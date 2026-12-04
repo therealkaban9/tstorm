@@ -147,6 +147,7 @@ test-victorialogs:
 
 TSTORM_COLLECTOR_URL ?= http://127.0.0.1:4318
 TSTORM_COLLECTOR_HEALTH ?= http://127.0.0.1:13133
+TSTORM_VICTORIATRACES_URL ?= http://127.0.0.1:10428
 
 .PHONY: sandbox-collector-up sandbox-collector-down test-collector
 
@@ -157,4 +158,33 @@ sandbox-collector-down:
 	$(DOCKER) compose --profile collector down
 
 test-collector:
-	TSTORM_COLLECTOR_URL="$(TSTORM_COLLECTOR_URL)" TSTORM_COLLECTOR_HEALTH="$(TSTORM_COLLECTOR_HEALTH)" TSTORM_VICTORIAMETRICS_URL="$(TSTORM_VICTORIAMETRICS_URL)" TSTORM_VICTORIALOGS_URL="$(TSTORM_VICTORIALOGS_URL)" TSTORM_TEMPO_URL="$(TSTORM_TEMPO_URL)" $(GO) test -tags=e2e -count=1 -run=TestCollectorRoutesGeneratedTelemetry ./internal/sandboxtest
+	TSTORM_COLLECTOR_URL="$(TSTORM_COLLECTOR_URL)" TSTORM_COLLECTOR_HEALTH="$(TSTORM_COLLECTOR_HEALTH)" TSTORM_VICTORIAMETRICS_URL="$(TSTORM_VICTORIAMETRICS_URL)" TSTORM_VICTORIALOGS_URL="$(TSTORM_VICTORIALOGS_URL)" TSTORM_TEMPO_URL="$(TSTORM_TEMPO_URL)" TSTORM_VICTORIATRACES_URL="$(TSTORM_VICTORIATRACES_URL)" $(GO) test -tags=e2e -count=1 -run=TestCollectorRoutesGeneratedTelemetry ./internal/sandboxtest
+
+.PHONY: sandbox-up sandbox-down sandbox-status sandbox-logs sandbox-reset demo-metrics demo-logs demo-traces demo-mixed
+
+sandbox-up:
+	$(DOCKER) compose --profile core up -d --build
+
+sandbox-down:
+	$(DOCKER) compose --profile core --profile loadgen down
+
+sandbox-status:
+	$(DOCKER) compose --profile core --profile loadgen ps
+
+sandbox-logs:
+	$(DOCKER) compose --profile core --profile loadgen logs
+
+sandbox-reset:
+	$(DOCKER) compose --profile core --profile loadgen down --volumes
+
+demo-metrics: build
+	$(BIN) run metrics --config configs/examples/remote-write.yaml
+
+demo-logs: build
+	$(BIN) run logs --config configs/examples/logs-victorialogs.yaml
+
+demo-traces: build
+	$(BIN) run traces --config configs/examples/traces-tempo.yaml --duration 5s
+
+demo-mixed: build
+	$(BIN) run mixed --config configs/examples/mixed-collector.yaml

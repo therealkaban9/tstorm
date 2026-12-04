@@ -1,7 +1,7 @@
 name: tstorm-sandbox
 services:
   tstorm-scrape:
-    profiles: [prometheus]
+    profiles: [prometheus, core]
     build: .
     command:
       - serve
@@ -24,7 +24,7 @@ services:
     networks: [scrape]
 
   prometheus:
-    profiles: [prometheus]
+    profiles: [prometheus, core]
     image: prom/prometheus:v3.16.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -37,10 +37,10 @@ services:
       - prometheus-data:/prometheus
     cpus: 1.0
     mem_limit: 256m
-    networks: [scrape]
+    networks: [scrape, metrics-push, logs, traces]
 
   victoriametrics:
-    profiles: [victoriametrics, collector]
+    profiles: [victoriametrics, collector, core]
     image: victoriametrics/victoria-metrics:v1.157.0
     command:
       - -storageDataPath=/victoria-metrics-data
@@ -54,7 +54,7 @@ services:
     networks: [metrics-push]
 
   tempo:
-    profiles: [tempo, collector]
+    profiles: [tempo, collector, core]
     image: grafana/tempo:3.1.1
     command: ["-config.file=/etc/tempo.yaml", "-target=all"]
     ports:
@@ -69,7 +69,7 @@ services:
     networks: [traces]
 
   victorialogs:
-    profiles: [victorialogs, collector]
+    profiles: [victorialogs, collector, core]
     image: victoriametrics/victoria-logs:v1.54.0
     command: ["-storageDataPath=/victoria-logs-data", "-retentionPeriod=1d"]
     ports:
@@ -81,7 +81,7 @@ services:
     networks: [logs]
 
   collector:
-    profiles: [collector]
+    profiles: [collector, core]
     image: otel/opentelemetry-collector-contrib:0.166.0
     command: ["--config=/etc/otelcol-contrib/collector.yaml"]
     ports:
@@ -94,6 +94,49 @@ services:
     mem_limit: 256m
     networks: [metrics-push, logs, traces]
 
+  victoriatraces:
+    profiles: [victoriatraces, collector, core]
+    image: victoriametrics/victoria-traces:v0.13.0
+    command: ["-storageDataPath=/victoria-traces-data", "-retentionPeriod=1d"]
+    ports:
+      - "127.0.0.1:${TSTORM_VICTORIATRACES_PORT:-10428}:10428"
+    volumes:
+      - victoriatraces-data:/victoria-traces-data
+    cpus: 1.0
+    mem_limit: 256m
+    networks: [traces]
+
+  grafana:
+    profiles: [core]
+    image: grafana/grafana:13.3.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_PLUGINS_PREINSTALL_SYNC: victoriametrics-logs-datasource@0.34.0
+    ports:
+      - "127.0.0.1:${TSTORM_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./deployments/sandbox/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deployments/sandbox/grafana/dashboards:/etc/grafana/tstorm-dashboards:ro
+    cpus: 1.0
+    mem_limit: 512m
+    networks: [scrape, metrics-push, logs, traces]
+
+  tstorm-loadgen:
+    profiles: [loadgen]
+    build: .
+    command: ["run", "mixed", "--config", "/etc/tstorm/mixed.yaml"]
+    volumes:
+      - ./deployments/sandbox/loadgen.yaml:/etc/tstorm/mixed.yaml:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.0
+    mem_limit: 128m
+    networks: [scrape, metrics-push, logs, traces]
+
 networks:
   scrape:
   metrics-push:
@@ -105,3 +148,5 @@ volumes:
   victoriametrics-data:
   tempo-data:
   victorialogs-data:
+  victoriatraces-data:
+  grafana-data:

@@ -155,7 +155,7 @@ make sandbox-collector-down
 ```
 
 Collector принимает OTLP HTTP на `4318` и OTLP gRPC на `4317`. Проверка читает
-метрики из VictoriaMetrics, логи из VictoriaLogs и трейсы по ID из Tempo.
+метрики из VictoriaMetrics, логи из VictoriaLogs и трейсы по ID из Tempo и VictoriaTraces.
 Прямые OTLP-порты Tempo на хосте — `14318` и `14317`.
 
 ## Инспекция и benchmark CLI
@@ -169,3 +169,24 @@ Collector принимает OTLP HTTP на `4318` и OTLP gRPC на `4317`. П�
 
 Команда benchmark сохраняет заданный профиль нагрузки и использует discard
 для всех выбранных pipeline. Для микробенчмарков используйте `make bench`.
+
+## Полный локальный sandbox
+
+```sh
+make sandbox-up
+make sandbox-status
+docker compose --profile core --profile loadgen up -d --build tstorm-loadgen
+make test-collector
+make sandbox-down
+```
+
+Grafana доступна на `http://127.0.0.1:3000` в режиме Viewer. Дашборд
+`tstorm sandbox` читает показатели генератора из локального Prometheus.
+Контейнер `tstorm-loadgen` генерирует три сигнала в течение двух минут.
+Для просмотра графиков после его остановки выберите диапазон,
+который включает время прогона.
+
+`make demo-metrics`, `make demo-logs`, `make demo-traces` и `make demo-mixed`
+запускают сценарии с хоста. `make sandbox-logs` выводит логи контейнеров.
+`make sandbox-down` сохраняет данные. `make sandbox-reset` удаляет тома
+локального sandbox вместе с накопленными данными.

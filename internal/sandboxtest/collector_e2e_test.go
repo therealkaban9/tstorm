@@ -102,4 +102,11 @@ func TestCollectorRoutesGeneratedTelemetry(t *testing.T) {
 		last = fmt.Sprintf("trace query status=%d body=%s err=%v", status, data, err)
 		return err == nil && status == http.StatusOK && bytes.Contains(data, []byte("GET /items"))
 	})
+	if address := strings.TrimRight(os.Getenv("TSTORM_VICTORIATRACES_URL"), "/"); address != "" {
+		wait(func() bool {
+			data, status, err := fetch(address + "/select/jaeger/api/traces/" + id)
+			last = fmt.Sprintf("VictoriaTraces query status=%d body=%s err=%v", status, data, err)
+			return err == nil && status == http.StatusOK && bytes.Contains(data, []byte("GET /items"))
+		})
+	}
 }

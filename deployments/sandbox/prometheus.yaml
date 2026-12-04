@@ -11,3 +11,10 @@ scrape_configs:
     scrape_protocols: [OpenMetricsText1.0.0]
     static_configs:
       - targets: ["tstorm-scrape:9091"]
+
+  - job_name: tstorm-self
+    static_configs:
+      - targets: ["tstorm-loadgen:9090"]
+  - job_name: storage
+    static_configs:
+      - targets: ["victoriametrics:8428", "victorialogs:9428", "victoriatraces:10428", "tempo:3200"]
