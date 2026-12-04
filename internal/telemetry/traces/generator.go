@@ -33,6 +33,7 @@ type Operation struct {
 }
 
 type Options struct {
+	IDPrefix             uint64
 	Seed                 uint64
 	Topology             string
 	MinDepth, MaxDepth   int
@@ -140,7 +141,11 @@ func (w *Workspace) Generate(g Generator, dst []Span, sequence uint64, start tim
 	count := minSpans + rng.IntN(maxSpans-minSpans+1)
 	var trace Trace
 	// Sequence is unique inside a seeded scenario. The prefix stays nonzero.
-	binary.BigEndian.PutUint64(trace.ID[:8], max(o.Seed, 1))
+	prefix := o.IDPrefix
+	if prefix == 0 {
+		prefix = max(o.Seed, 1)
+	}
+	binary.BigEndian.PutUint64(trace.ID[:8], prefix)
 	binary.BigEndian.PutUint64(trace.ID[8:], sequence)
 	w.nodes = slices.Grow(w.nodes[:0], count)[:count]
 	clear(w.nodes)

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"os"
 
 	"github.com/spf13/cobra"
 )
@@ -49,7 +51,15 @@ func Run(ctx context.Context, args []string, out, stderr io.Writer, build BuildI
 
 	if err := root.ExecuteContext(ctx); err != nil {
 		// The command's failure still determines its exit code if stderr is unavailable.
-		_, _ = fmt.Fprintln(stderr, err)
+		format := options.logFormat
+		if !root.PersistentFlags().Changed("log-format") {
+			format = os.Getenv("TSTORM_LOG_FORMAT")
+		}
+		if format == "json" {
+			slog.New(slog.NewJSONHandler(stderr, nil)).Error("command failed", "error", err.Error())
+		} else {
+			_, _ = fmt.Fprintln(stderr, err)
+		}
 		if errors.Is(err, context.Canceled) {
 			return exitInterrupt
 		}

@@ -2,8 +2,10 @@ package localrun
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
@@ -51,8 +53,8 @@ func makeTracePlan(cfg config.Scenario) (tracePlan, error) {
 	if err := config.Validate(cfg); err != nil {
 		return tracePlan{}, err
 	}
-	if len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != "traces" || cfg.Pipelines[0].RateUnit != "traces_per_second" || cfg.Scheduler.Mode != "open_loop" {
-		return tracePlan{}, fmt.Errorf("run traces requires one open-loop pipeline in traces_per_second")
+	if len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != "traces" || cfg.Pipelines[0].RateUnit != "traces_per_second" {
+		return tracePlan{}, fmt.Errorf("run traces requires one pipeline in traces_per_second")
 	}
 	p := cfg.Pipelines[0]
 	if len(p.Exporters) != 1 || p.Fanout != (config.Fanout{}) {
@@ -76,6 +78,12 @@ func makeTracePlan(cfg config.Scenario) (tracePlan, error) {
 	}
 	opts := traces.Options{Seed: uint64(cfg.Runtime.Seed), Topology: t.Type, MinDepth: t.MinDepth, MaxDepth: t.MaxDepth, MinSpans: t.MinSpans, MaxSpans: t.MaxSpans, MaxChildren: t.MaxChildren,
 		Duration: 10 * time.Millisecond, ErrorRate: g.ErrorRate, MinEvents: g.Events.MinCount, MaxEvents: g.Events.MaxCount, LinkProbability: g.Links.Probability}
+	if namespace := cfg.Runtime.TraceNamespace; namespace != "" {
+		digest := sha256.Sum256(fmt.Appendf(nil, "%d/%q/%q", cfg.Runtime.Seed, p.Name, namespace))
+		opts.IDPrefix = max(1, binary.BigEndian.Uint64(digest[:]))
+		opts.Seed = opts.IDPrefix
+	}
+
 	if len(g.Providers) == 0 {
 		opts.Operations = append(opts.Operations, traceOperations["http"])
 	}
@@ -108,6 +116,10 @@ func makeTracePlan(cfg config.Scenario) (tracePlan, error) {
 	if queueSize == 0 || size > mem/4/int64(workers) {
 		return tracePlan{}, fmt.Errorf("trace queues or workers exceed memory budget")
 	}
+	if cfg.Scheduler.Mode == "closed_loop" && (p.Batch.MaxItems > queueSize/workers || workers > cfg.Transport.MaxInFlight) {
+		return tracePlan{}, fmt.Errorf("closed-loop traces require one queued batch per worker and max_in_flight >= workers")
+	}
+
 	generator, err := traces.New(opts)
 	if err != nil {
 		return tracePlan{}, err
@@ -195,16 +207,21 @@ func openOTLPSink(target config.Exporter, transport config.Transport, maxBytes i
 }
 
 type TraceResult struct {
-	Scheduled uint64 `json:"scheduled_traces"`
-	Generated uint64 `json:"generated_traces"`
-	Missed    uint64 `json:"missed_traces"`
-	Evicted   uint64 `json:"evicted_traces"`
-	Spans     uint64 `json:"generated_spans"`
-	Accepted  uint64 `json:"accepted_spans"`
-	Rejected  uint64 `json:"rejected_spans"`
-	Unknown   uint64 `json:"unknown_spans"`
-	Attempts  int    `json:"export_attempts"`
-	Bytes     uint64 `json:"bytes"`
+	Mode          string  `json:"scheduler_mode"`
+	ElapsedMS     int64   `json:"elapsed_ms"`
+	TraceRate     float64 `json:"generated_traces_per_second"`
+	RequestRate   float64 `json:"export_attempts_per_second"`
+	DrainTimedOut bool    `json:"drain_timed_out"`
+	Scheduled     uint64  `json:"scheduled_traces"`
+	Generated     uint64  `json:"generated_traces"`
+	Missed        uint64  `json:"missed_traces"`
+	Evicted       uint64  `json:"evicted_traces"`
+	Spans         uint64  `json:"generated_spans"`
+	Accepted      uint64  `json:"accepted_spans"`
+	Rejected      uint64  `json:"rejected_spans"`
+	Unknown       uint64  `json:"unknown_spans"`
+	Attempts      int     `json:"export_attempts"`
+	Bytes         uint64  `json:"bytes"`
 }
 
 type traceWorker struct {
@@ -218,8 +235,17 @@ func RunTraces(ctx context.Context, cfg config.Scenario) (TraceResult, error) {
 	return runTraces(ctx, cfg, nil)
 }
 
-func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBudget) (TraceResult, error) {
-	var result TraceResult
+func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBudget) (result TraceResult, runErr error) {
+	started := time.Now()
+	result.Mode = cfg.Scheduler.Mode
+	defer func() {
+		elapsed := time.Since(started)
+		result.ElapsedMS = elapsed.Milliseconds()
+		if elapsed > 0 {
+			result.TraceRate = float64(result.Generated) / elapsed.Seconds()
+			result.RequestRate = float64(result.Attempts) / elapsed.Seconds()
+		}
+	}()
 	plan, err := makeTracePlan(cfg)
 	if err != nil {
 		return result, err
@@ -242,47 +268,64 @@ func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBud
 	var lastEvicted uint64
 	workers := make([]traceWorker, plan.workers)
 	handlers := make([]engine.Handler[scheduler.Batch], plan.workers)
+	var completed chan struct{}
+	if cfg.Scheduler.Mode == "closed_loop" {
+		completed = make(chan struct{}, plan.workers)
+	}
+
 	for i := range handlers {
 		worker := &workers[i]
-		handlers[i] = func(ctx context.Context, job scheduler.Batch) error {
+		handlers[i] = func(ctx context.Context, job scheduler.Batch) (err error) {
+			if completed != nil {
+				defer func() {
+					if err == nil {
+						completed <- struct{}{}
+					}
+				}()
+			}
 			if monitor == nil {
 				return worker.process(ctx, job, plan, sink, policy)
 			}
 			started := time.Now()
 			before := worker.result
-			err := worker.process(ctx, job, plan, sink, policy)
+			err = worker.process(ctx, job, plan, sink, policy)
 			after := worker.result
 			monitor.Work(after.Generated-before.Generated, uint64(after.Attempts-before.Attempts),
 				after.Accepted-before.Accepted, after.Rejected-before.Rejected, after.Unknown-before.Unknown, after.Bytes-before.Bytes, time.Since(started))
 			return err
 		}
 	}
-	_, err = engine.RunLifecycle(ctx, queue, handlers, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
+	shutdown, err := engine.RunLifecycle(ctx, queue, handlers, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
 		Schedule: func(ctx context.Context) error {
+			submit := func(ctx context.Context, job scheduler.Batch) (int, error) {
+				admission, err := queue.Push(ctx, job, int64(job.Count)*jobReservationBytes)
+				if admission.Accepted {
+					result.Evicted += uint64(admission.DroppedBytes) / jobReservationBytes
+					return job.Count, err
+				}
+				if plan.pipeline.Queue.Policy != "fail" && errors.Is(err, engine.ErrQueueBudget) {
+					return 0, nil
+				}
+				return 0, err
+			}
+			observe := func(t scheduler.Tick) {
+				result.Scheduled += t.Planned
+				result.Missed += t.Missed
+				if monitor != nil {
+					items, bytes := queue.Depth()
+					monitor.Schedule(t.Planned, uint64(t.Admitted), t.Missed, result.Evicted-lastEvicted, items, bytes, t.Lag)
+					lastEvicted = result.Evicted
+				}
+			}
+			if completed != nil {
+				return scheduler.RunClosedLoop(ctx, cfg.Runtime.Duration, plan.workers, plan.pipeline.Batch.MaxItems, completed, submit, observe)
+			}
 			return scheduler.Run(ctx, scheduler.Settings{Duration: cfg.Runtime.Duration, Resolution: min(cfg.Scheduler.Resolution, plan.pipeline.Batch.FlushInterval),
-				MaxCatchup: min(cfg.Scheduler.MaxCatchupBurst, plan.queueSize)}, plan.profile, nil,
-				func(ctx context.Context, job scheduler.Batch) (int, error) {
-					admission, err := queue.Push(ctx, job, int64(job.Count)*jobReservationBytes)
-					if admission.Accepted {
-						result.Evicted += uint64(admission.DroppedBytes) / jobReservationBytes
-						return job.Count, err
-					}
-					if plan.pipeline.Queue.Policy != "fail" && errors.Is(err, engine.ErrQueueBudget) {
-						return 0, nil
-					}
-					return 0, err
-				}, func(t scheduler.Tick) {
-					result.Scheduled += t.Planned
-					result.Missed += t.Missed
-					if monitor != nil {
-						items, bytes := queue.Depth()
-						monitor.Schedule(t.Planned, uint64(t.Admitted), t.Missed, result.Evicted-lastEvicted, items, bytes, t.Lag)
-						lastEvicted = result.Evicted
-					}
-				})
+				MaxCatchup: min(cfg.Scheduler.MaxCatchupBurst, plan.queueSize)}, plan.profile, nil, submit, observe)
 		},
 		Close: sink.Close,
 	})
+	result.DrainTimedOut = shutdown.TimedOut
 	for _, w := range workers {
 		result.Generated += w.result.Generated
 		result.Spans += w.result.Spans

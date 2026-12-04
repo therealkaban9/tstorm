@@ -28,6 +28,7 @@ type Metadata struct {
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
 }
 type Runtime struct {
+	TraceNamespace  string        `yaml:"trace_namespace,omitempty" json:"trace_namespace,omitempty"`
 	Duration        time.Duration `yaml:"duration,omitempty" json:"duration,omitempty"`
 	Seed            int64         `yaml:"seed" json:"seed"`
 	Workers         int           `yaml:"workers,omitempty" json:"workers,omitempty"`

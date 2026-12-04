@@ -825,6 +825,9 @@
           "description": "Go duration, e.g. 10ms or 5m",
           "type": "string"
         },
+        "trace_namespace": {
+          "type": "string"
+        },
         "workers": {
           "anyOf": [
             {

@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -65,6 +67,26 @@ func newRunCommand(f *configFlags, signal, description, unit string, check func(
 				return err
 			}
 			result, err := withRunServices(cmd, cfg, run)
+			if trace, ok := result.(localrun.TraceResult); ok {
+				outcome, level := "completed", "INFO"
+				switch {
+				case trace.DrainTimedOut:
+					outcome, level = "drain_timeout", "ERROR"
+				case errors.Is(err, context.Canceled):
+					outcome = "interrupted"
+				case err != nil:
+					outcome, level = "failed", "ERROR"
+				}
+				result = struct {
+					Time     time.Time `json:"time"`
+					Level    string    `json:"level"`
+					Message  string    `json:"msg"`
+					Scenario string    `json:"scenario"`
+					Instance string    `json:"instance,omitempty"`
+					Outcome  string    `json:"outcome"`
+					localrun.TraceResult
+				}{time.Now().UTC(), level, "trace workload summary", cfg.Metadata.Name, cfg.Runtime.TraceNamespace, outcome, trace}
+			}
 			return errors.Join(err, json.NewEncoder(cmd.ErrOrStderr()).Encode(result))
 		},
 	}

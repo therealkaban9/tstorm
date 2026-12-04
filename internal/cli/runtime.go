@@ -56,7 +56,18 @@ func withRunServices(cmd *cobra.Command, cfg config.Scenario, run func(*cobra.Co
 		handler = slog.NewJSONHandler(cmd.ErrOrStderr(), options)
 	}
 	logger := slog.New(handler)
-	logger.Debug("workload started", "pipelines", len(cfg.Pipelines))
+	if len(cfg.Pipelines) == 1 && cfg.Pipelines[0].Signal == "traces" {
+		pipeline := cfg.Pipelines[0]
+		workers := cfg.Runtime.Workers
+		if pipeline.Workers != nil {
+			workers = *pipeline.Workers
+		}
+		logger.Info("trace workload started", "scenario", cfg.Metadata.Name, "instance", cfg.Runtime.TraceNamespace,
+			"pipeline", pipeline.Name, "mode", cfg.Scheduler.Mode, "profile", pipeline.Profile, "workers", workers,
+			"duration", cfg.Runtime.Duration.String(), "exporter", cfg.Exporters[pipeline.Exporters[0]].Type)
+	} else {
+		logger.Debug("workload started", "pipelines", len(cfg.Pipelines))
+	}
 	result, err = run(cmd, cfg)
 	logWorkloadResult(cmd.Context(), logger, result, err)
 	return result, err

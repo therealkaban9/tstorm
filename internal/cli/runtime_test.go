@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -33,5 +34,29 @@ func TestDiagnosticsOmitRawErrors(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "sensitive") {
 		t.Fatal("logged raw error")
+	}
+}
+
+func TestTraceJSONStderr(t *testing.T) {
+	for _, path := range []string{"../../configs/examples/traces.yaml", "missing_trace_config.yaml"} {
+		var stdout, stderr bytes.Buffer
+		args := []string{"run", "traces", "--config", path, "--duration", "20ms", "--log-format", "json"}
+		code := Run(t.Context(), args, &stdout, &stderr, BuildInfo{})
+		expectFailure := strings.HasPrefix(path, "missing")
+		if (code != 0) != expectFailure || stdout.Len() != 0 {
+			t.Fatalf("path %q exit=%d stderr=%s", path, code, stderr.String())
+		}
+		var started, summarized bool
+		for line := range strings.SplitSeq(strings.TrimSpace(stderr.String()), "\n") {
+			var entry map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(line), &entry); err != nil {
+				t.Fatalf("non-JSON stderr line %q: %v", line, err)
+			}
+			started = started || string(entry["msg"]) == `"trace workload started"`
+			summarized = summarized || (string(entry["msg"]) == `"trace workload summary"` && entry["generated_traces_per_second"] != nil)
+		}
+		if !expectFailure && (!started || !summarized) {
+			t.Fatalf("missing trace lifecycle messages: %s", stderr.String())
+		}
 	}
 }

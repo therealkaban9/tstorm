@@ -32,7 +32,7 @@ func scenarioScopes(cfg config.Scenario, mixed bool) ([]config.Scenario, error) 
 		return nil, fmt.Errorf("independent pipeline summaries use stderr instead of one shared report file")
 	}
 	if len(cfg.Pipelines) > 1 && cfg.Scheduler.Mode == "closed_loop" {
-		return nil, fmt.Errorf("closed-loop mode requires a standalone logs pipeline")
+		return nil, fmt.Errorf("closed-loop mode requires a standalone logs or traces pipeline")
 	}
 
 	for _, p := range cfg.Pipelines {
