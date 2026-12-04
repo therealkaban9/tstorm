@@ -13,7 +13,7 @@ make build
 
 The example sends synthetic logs to a local discard sink and reports the result on stderr.
 
-The mascot appears on interactive help and workload startup. Set `--no-banner` or `TSTORM_NO_BANNER=1` to hide it. JSON logs and redirected stderr stay banner-free.
+An ASCII mascot appears on interactive help and workload startup. Set `--no-banner` or `TSTORM_NO_BANNER=1` to hide it. JSON logs and redirected stderr stay banner-free.
 
 ## Documentation
 

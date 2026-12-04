@@ -10,11 +10,10 @@ import (
 	"golang.org/x/term"
 )
 
-//go:embed art/splash.ans
-var colorBanner string
+const bannerWidth = 50
 
 //go:embed art/splash.txt
-var plainBanner string
+var startupBanner string
 
 func noBannerByDefault() bool {
 	disabled, _ := strconv.ParseBool(os.Getenv("TSTORM_NO_BANNER"))
@@ -34,15 +33,8 @@ func showBanner(cmd *cobra.Command, logFormat string) {
 	if !term.IsTerminal(fd) {
 		return
 	}
-	if width, _, err := term.GetSize(fd); err == nil && width > 0 && width < 34 {
+	if width, _, err := term.GetSize(fd); err == nil && width > 0 && width < bannerWidth {
 		return
 	}
-	_, _ = io.WriteString(stderr, terminalBanner(os.Getenv("TERM"), os.Getenv("NO_COLOR")))
-}
-
-func terminalBanner(terminal, noColor string) string {
-	if noColor != "" || terminal == "" || terminal == "dumb" {
-		return plainBanner
-	}
-	return colorBanner
+	_, _ = io.WriteString(stderr, startupBanner)
 }

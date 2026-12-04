@@ -5,22 +5,18 @@ import (
 	"testing"
 )
 
-func TestTerminalBanner(t *testing.T) {
-	for _, tc := range []struct {
-		name, terminal, noColor string
-		wantANSI                bool
-	}{
-		{name: "color terminal", terminal: "xterm-256color", wantANSI: true},
-		{name: "NO_COLOR", terminal: "xterm-256color", noColor: "1"},
-		{name: "dumb terminal", terminal: "dumb"},
-		{name: "unknown terminal"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			banner := terminalBanner(tc.terminal, tc.noColor)
-			if strings.Contains(banner, "\x1b[") != tc.wantANSI || strings.Count(banner, "\n") != 17 {
-				t.Fatal("unexpected startup artwork format")
+func TestStartupBannerIsPrintableASCII(t *testing.T) {
+	width := 0
+	for _, line := range strings.Split(strings.TrimSuffix(startupBanner, "\n"), "\n") {
+		width = max(width, len(line))
+		for _, character := range line {
+			if character < ' ' || character > '~' {
+				t.Fatalf("unexpected character in the startup banner: %U", character)
 			}
-		})
+		}
+	}
+	if width != bannerWidth {
+		t.Fatalf("banner width = %d, want %d", width, bannerWidth)
 	}
 }
 
