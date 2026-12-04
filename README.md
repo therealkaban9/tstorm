@@ -5,6 +5,9 @@ Go-генератор синтетических метрик, логов и т�
 - [Техническое задание](tstorm-agent-plan.md)
 - [План реализации](plan.md)
 - [Практики разработки Go-генератора](docs/best-practices/0001-golang-best-practices.md)
+- [Матрица протоколов](docs/protocols.md)
+- [Руководство по расширению](docs/extensions.md)
+- [Результаты performance-проверок](docs/performance.md)
 
 ## Локальная сборка
 
@@ -48,8 +51,7 @@ YAML anchors поддерживаются в пределах лимитов з�
 
 Пример использует `discard`. Чтобы получить NDJSON в stdout, замените тип
 экспортёра в YAML на `stdout`. Для записи в файл задайте `type: file` и `path`.
-Локальная команда поддерживает один open-loop pipeline с одним
-локальным экспортёром. Доступные стили выводит `tstorm list log-styles`. Веса
+Команда `run logs` выполняет один open-loop pipeline с одним экспортёром. Доступные стили выводит `tstorm list log-styles`. Веса
 задаются в `generators.<name>.styles`. Multiline сохраняется в одном NDJSON-событии.
 Итоговый JSON-отчёт пишется в stderr. Параметр
 `--dry-run` выводит проверенный сценарий без открытия экспортёра.
