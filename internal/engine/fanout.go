@@ -6,12 +6,12 @@ import (
 	"sync/atomic"
 )
 
-type byteBudget struct {
+type QueueBudget struct {
 	limit int64
 	used  atomic.Int64
 }
 
-func (b *byteBudget) adjust(delta int64) bool {
+func (b *QueueBudget) adjust(delta int64) bool {
 	for {
 		current := b.used.Load()
 		if delta > b.limit-current || delta < -current {
@@ -46,7 +46,7 @@ type targetQueue[T any] struct {
 // Fanout shares immutable batches between independent bounded queues. The byte
 // budget conservatively reserves each copy, even when it shares backing data.
 type Fanout[T any] struct {
-	budget  byteBudget
+	budget  QueueBudget
 	targets []targetQueue[T]
 	index   map[string]*Queue[T]
 }
@@ -97,3 +97,14 @@ func (f *Fanout[T]) Close() {
 		target.work.Close()
 	}
 }
+
+// NewQueueBudget bounds the retained queued bytes across several queues.
+func NewQueueBudget(maxBytes int64) (*QueueBudget, error) {
+	if maxBytes <= 0 {
+		return nil, fmt.Errorf("shared queue budget must be positive")
+	}
+	return &QueueBudget{limit: maxBytes}, nil
+}
+
+// Reserved returns the current byte reservation across attached queues.
+func (b *QueueBudget) Reserved() int64 { return b.used.Load() }

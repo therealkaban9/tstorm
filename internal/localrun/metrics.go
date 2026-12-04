@@ -2,6 +2,7 @@ package localrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -108,12 +109,16 @@ type MetricsResult struct {
 
 // RunMetrics runs one ordered scalar metrics pipeline.
 func RunMetrics(ctx context.Context, cfg config.Scenario) (MetricsResult, error) {
+	return runMetrics(ctx, cfg, nil)
+}
+
+func runMetrics(ctx context.Context, cfg config.Scenario, budget *engine.QueueBudget) (MetricsResult, error) {
 	var result MetricsResult
 	plan, err := makePushPlan(cfg)
 	if err != nil {
 		return result, err
 	}
-	queue, err := engine.NewQueue[scheduler.Batch](plan.queueSize, int64(plan.queueSize)*jobReservationBytes, engine.QueuePolicy(plan.pipeline.Queue.Policy))
+	queue, err := engine.NewQueueWithBudget[scheduler.Batch](plan.queueSize, int64(plan.queueSize)*jobReservationBytes, engine.QueuePolicy(plan.pipeline.Queue.Policy), budget)
 	if err != nil {
 		return result, err
 	}
@@ -221,6 +226,9 @@ func RunMetrics(ctx context.Context, cfg config.Scenario) (MetricsResult, error)
 					if admission.Accepted {
 						result.Evicted += uint64(admission.DroppedBytes) / jobReservationBytes
 						return job.Count, err
+					}
+					if plan.pipeline.Queue.Policy != "fail" && errors.Is(err, engine.ErrQueueBudget) {
+						return 0, nil
 					}
 					return 0, err
 				}, func(t scheduler.Tick) { result.Scheduled += t.Planned; result.Missed += t.Missed })

@@ -164,6 +164,10 @@ func CheckLogs(cfg config.Scenario) error {
 
 // RunLogs executes the currently supported local JSON log pipeline.
 func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (result Result, err error) {
+	return runLogs(ctx, cfg, stdout, nil)
+}
+
+func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget *engine.QueueBudget) (result Result, err error) {
 	plan, err := makePlan(cfg)
 	if err != nil {
 		return result, err
@@ -194,7 +198,7 @@ func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (result
 			}
 		}
 	}()
-	queue, err := engine.NewQueue[scheduler.Batch](plan.queueRecords, int64(plan.queueRecords)*jobReservationBytes, engine.QueuePolicy(plan.pipeline.Queue.Policy))
+	queue, err := engine.NewQueueWithBudget[scheduler.Batch](plan.queueRecords, int64(plan.queueRecords)*jobReservationBytes, engine.QueuePolicy(plan.pipeline.Queue.Policy), budget)
 	if err != nil {
 		return result, err
 	}
@@ -238,6 +242,9 @@ func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (result
 						return job.Count, err
 					}
 					// The scheduler accounts for dropped incoming work as missed.
+					if plan.pipeline.Queue.Policy != "fail" && errors.Is(err, engine.ErrQueueBudget) {
+						return 0, nil
+					}
 					return 0, err
 				}, func(tick scheduler.Tick) {
 					result.Scheduled += tick.Planned

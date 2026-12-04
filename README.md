@@ -134,3 +134,13 @@ make sandbox-victorialogs-down
 
 Экспортёр поддерживает gzip и использует `service` как поле потока. Тест
 проверяет JSON, Nginx и multiline события Python и Java через API запросов.
+
+## Сценарий с несколькими сигналами
+
+```sh
+./bin/tstorm run mixed --config configs/examples/mixed.yaml --duration 1s
+```
+
+Метрики, логи и трейсы работают независимо и используют общий бюджет очередей.
+Сводка в stderr содержит результат по каждому pipeline. Для общего бюджета
+доступны политики `drop_newest`, `drop_oldest` и `fail`.

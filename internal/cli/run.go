@@ -27,6 +27,8 @@ func newRunCommands(f *configFlags) *cobra.Command {
 			func(cmd *cobra.Command, cfg config.Scenario) (any, error) {
 				return localrun.RunTraces(cmd.Context(), cfg)
 			}),
+		newScenarioCommand(f, "scenario", false),
+		newScenarioCommand(f, "mixed", true),
 	)
 	return group
 }
@@ -63,4 +65,27 @@ func newRunCommand(f *configFlags, signal, description, unit string, check func(
 	command.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and render without opening sinks")
 	command.Flags().Float64Var(&rate, "rate", 0, "Replace the selected profile with a constant "+unit+" rate")
 	return command
+}
+
+func newScenarioCommand(f *configFlags, name string, mixed bool) *cobra.Command {
+	var dry bool
+	cmd := &cobra.Command{
+		Use: name, Short: "Run independent pipelines from a scenario", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := f.load(cmd)
+			if err != nil {
+				return err
+			}
+			if dry {
+				if err := localrun.CheckScenario(cfg, mixed); err != nil {
+					return err
+				}
+				return renderConfig(cmd, cfg)
+			}
+			result, err := localrun.RunScenario(cmd.Context(), cfg, cmd.OutOrStdout(), mixed)
+			return errors.Join(err, json.NewEncoder(cmd.ErrOrStderr()).Encode(result))
+		},
+	}
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "Validate and render without opening sinks")
+	return cmd
 }

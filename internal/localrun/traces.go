@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -195,12 +196,16 @@ type traceWorker struct {
 
 // RunTraces generates traces and exports typed OTLP batches.
 func RunTraces(ctx context.Context, cfg config.Scenario) (TraceResult, error) {
+	return runTraces(ctx, cfg, nil)
+}
+
+func runTraces(ctx context.Context, cfg config.Scenario, budget *engine.QueueBudget) (TraceResult, error) {
 	var result TraceResult
 	plan, err := makeTracePlan(cfg)
 	if err != nil {
 		return result, err
 	}
-	queue, err := engine.NewQueue[scheduler.Batch](plan.queueSize, int64(plan.queueSize)*jobReservationBytes, engine.QueuePolicy(plan.pipeline.Queue.Policy))
+	queue, err := engine.NewQueueWithBudget[scheduler.Batch](plan.queueSize, int64(plan.queueSize)*jobReservationBytes, engine.QueuePolicy(plan.pipeline.Queue.Policy), budget)
 	if err != nil {
 		return result, err
 	}
@@ -229,6 +234,9 @@ func RunTraces(ctx context.Context, cfg config.Scenario) (TraceResult, error) {
 					if admission.Accepted {
 						result.Evicted += uint64(admission.DroppedBytes) / jobReservationBytes
 						return job.Count, err
+					}
+					if plan.pipeline.Queue.Policy != "fail" && errors.Is(err, engine.ErrQueueBudget) {
+						return 0, nil
 					}
 					return 0, err
 				}, func(t scheduler.Tick) { result.Scheduled += t.Planned; result.Missed += t.Missed })

@@ -45,7 +45,7 @@ type Queue[T any] struct {
 	ring      []queueEntry[T]
 	policy    QueuePolicy
 	limit     int64
-	budget    *byteBudget
+	budget    *QueueBudget
 	head      int
 	count     int
 	bytes     int64
@@ -203,4 +203,18 @@ func wakeOnCancel(ctx context.Context, cond *sync.Cond) func() bool {
 		cond.Broadcast()
 		cond.L.Unlock()
 	})
+}
+
+// NewQueueWithBudget attaches a queue to a shared byte limit. Blocking queues
+// need a separate admission mechanism that can wait across producers.
+func NewQueueWithBudget[T any](items int, bytes int64, policy QueuePolicy, budget *QueueBudget) (*Queue[T], error) {
+	if budget != nil && policy == Block {
+		return nil, fmt.Errorf("blocking queues cannot share a nonblocking byte budget")
+	}
+	q, err := NewQueue[T](items, bytes, policy)
+	if err != nil {
+		return nil, err
+	}
+	q.budget = budget
+	return q, nil
 }
