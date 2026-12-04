@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -51,5 +52,38 @@ func TestScrapeSnapshotsFollowUpdates(t *testing.T) {
 				t.Fatalf("updates=%d missing %q in %s", tc.updates, want, response.Body)
 			}
 		}
+	}
+}
+
+func TestPublishFileSnapshotKeepsLastSnapshotOnOverflow(t *testing.T) {
+	data, err := os.ReadFile("../../configs/examples/scrape.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(bytes.NewReader(data), func(string) (string, bool) { return "", false }, config.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "synthetic.om")
+	cfg.Exporters["scrape"] = config.Exporter{Type: "file", Path: path, Encoding: "openmetrics_text"}
+	plan, err := makeScrapePlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := &snapshotFile{path: path, format: metrics.OpenMetricsText}
+	if err := plan.publish(publisher, 40); err != nil {
+		t.Fatal(err)
+	}
+	prior, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(prior, []byte(`synthetic_requests_total{series="0"} 2`)) || !bytes.HasSuffix(prior, []byte("# EOF\n")) {
+		t.Fatalf("snapshot: %v, %q", err, prior)
+	}
+	plan.limit = 1
+	if err := plan.publish(publisher, 80); err == nil {
+		t.Fatal("expected snapshot overflow")
+	}
+	current, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(prior, current) {
+		t.Fatalf("last snapshot changed: %v", err)
 	}
 }

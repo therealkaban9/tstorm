@@ -24,6 +24,7 @@ type scrapePlan struct {
 	summary   metrics.Summary
 	series    uint64
 	limit     int64
+	target    config.Exporter
 }
 
 func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
@@ -34,8 +35,16 @@ func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
 		return scrapePlan{}, fmt.Errorf("serve prometheus requires one open_loop metrics pipeline")
 	}
 	p := cfg.Pipelines[0]
-	if len(p.Exporters) != 1 || cfg.Exporters[p.Exporters[0]].Type != "scrape" {
-		return scrapePlan{}, fmt.Errorf("serve prometheus requires one scrape exporter")
+	if len(p.Exporters) != 1 {
+		return scrapePlan{}, fmt.Errorf("serve prometheus requires one scrape or file exporter")
+	}
+	target := cfg.Exporters[p.Exporters[0]]
+	if target.Type != "scrape" && target.Type != "file" {
+		return scrapePlan{}, fmt.Errorf("serve prometheus requires a scrape or file exporter")
+	}
+	if target.Type == "file" && (target.Compression != "" ||
+		(target.Encoding != "" && target.Encoding != "prometheus_text" && target.Encoding != "openmetrics_text")) {
+		return scrapePlan{}, fmt.Errorf("metrics snapshot file requires prometheus_text or openmetrics_text without compression")
 	}
 	if cfg.Observability.Metrics.Enabled || cfg.Observability.Health.Enabled || cfg.Observability.Pprof.Enabled ||
 		cfg.Report.Enabled || cfg.Runtime.GOMAXPROCS != 0 {
@@ -54,6 +63,7 @@ func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
 		return scrapePlan{}, fmt.Errorf("scrape profile requires interval integration")
 	}
 	plan.profile = profile
+	plan.target = target
 	return plan, nil
 }
 
@@ -177,7 +187,11 @@ func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bo
 	return plan, nil
 }
 
-func (p scrapePlan) publish(handler *metrics.ScrapeHandler, updates uint64) error {
+type snapshotPublisher interface {
+	PublishBounded([]metrics.FamilySnapshot, int64) error
+}
+
+func (p scrapePlan) publish(handler snapshotPublisher, updates uint64) error {
 	var index uint64
 	for _, family := range p.families {
 		for i := range family.Points {
@@ -204,15 +218,32 @@ func (p scrapePlan) publish(handler *metrics.ScrapeHandler, updates uint64) erro
 	return handler.PublishBounded(p.families, p.limit)
 }
 
-// ServePrometheus runs a pull-only local synthetic feed. Refresh drives the
-// snapshot cadence independently of how often clients scrape the endpoint.
+// ServePrometheus publishes local synthetic snapshots to HTTP or a file.
+// Refresh drives the cadence independently of when clients read snapshots.
 func ServePrometheus(ctx context.Context, cfg config.Scenario, address string, refresh time.Duration) error {
-	if address == "" || refresh <= 0 {
-		return fmt.Errorf("scrape address and positive refresh interval are required")
+	if refresh <= 0 {
+		return fmt.Errorf("positive refresh interval is required")
 	}
 	plan, err := makeScrapePlan(cfg)
 	if err != nil {
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if plan.target.Type == "file" {
+		format := metrics.PrometheusText
+		if plan.target.Encoding == "openmetrics_text" {
+			format = metrics.OpenMetricsText
+		}
+		file := &snapshotFile{path: plan.target.Path, format: format}
+		if err := plan.publish(file, 0); err != nil {
+			return err
+		}
+		return plan.refresh(ctx, refresh, file, nil)
+	}
+	if address == "" {
+		return fmt.Errorf("scrape address is required")
 	}
 	var handler metrics.ScrapeHandler
 	if err := plan.publish(&handler, 0); err != nil {
@@ -231,49 +262,46 @@ func ServePrometheus(ctx context.Context, cfg config.Scenario, address string, r
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
-	start := time.Now()
-	ticker := time.NewTicker(refresh)
-	defer ticker.Stop()
-	var previous time.Duration
-	var updates uint64
-	var carry float64
-	var runErr error
-
-loop:
-	for {
-		select {
-		case <-ctx.Done():
-			runErr = ctx.Err()
-			break loop
-		case err := <-done:
-			return err
-		case now := <-ticker.C:
-			elapsed := now.Sub(start)
-			records := plan.profile.RecordsBetween(previous, elapsed) + carry
-			if records < 0 || math.IsNaN(records) || records >= math.Exp2(64) {
-				runErr = errors.New("invalid number of planned metric updates")
-				break loop
-			}
-			whole, remainder := math.Modf(records)
-			if uint64(whole) > math.MaxUint64-updates {
-				runErr = errors.New("metric updates exceed sequence limit")
-				break loop
-			}
-			updates += uint64(whole)
-			carry = remainder
-			previous = elapsed
-			if whole > 0 {
-				if err := plan.publish(&handler, updates); err != nil {
-					runErr = err
-					break loop
-				}
-			}
-		}
-	}
+	runErr := plan.refresh(ctx, refresh, &handler, done)
 	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.Runtime.ShutdownTimeout)
 	defer cancel()
 	if err := server.Shutdown(shutdown); err != nil {
 		return errors.Join(runErr, err, server.Close())
 	}
 	return runErr
+}
+
+func (plan scrapePlan) refresh(ctx context.Context, refresh time.Duration, publisher snapshotPublisher, done <-chan error) error {
+	start := time.Now()
+	ticker := time.NewTicker(refresh)
+	defer ticker.Stop()
+	var previous time.Duration
+	var updates uint64
+	var carry float64
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-done:
+			return err
+		case now := <-ticker.C:
+			elapsed := now.Sub(start)
+			records := plan.profile.RecordsBetween(previous, elapsed) + carry
+			if records < 0 || math.IsNaN(records) || records >= math.Exp2(64) {
+				return errors.New("invalid number of planned metric updates")
+			}
+			whole, remainder := math.Modf(records)
+			if uint64(whole) > math.MaxUint64-updates {
+				return errors.New("metric updates exceed sequence limit")
+			}
+			updates += uint64(whole)
+			carry = remainder
+			previous = elapsed
+			if whole > 0 {
+				if err := plan.publish(publisher, updates); err != nil {
+					return err
+				}
+			}
+		}
+	}
 }

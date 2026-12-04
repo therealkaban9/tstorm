@@ -72,6 +72,11 @@ histogram или summary публикует связанную группу се
 scrape. Формат Prometheus Text 0.0.4 или OpenMetrics 1.0 выбирается заголовком
 `Accept`.
 
+Для файлового снимка укажите у экспортёра `type: file`, `path` и
+`encoding: prometheus_text` либо `encoding: openmetrics_text`. Команда
+`serve prometheus` обновляет файл атомарно с интервалом `--refresh`.
+Файловый режим работает без HTTP-слушателя.
+
 Reference sandbox требует Docker Engine и Docker Compose. Prometheus принимает
 метрики на двух scrape jobs и доступен на `127.0.0.1:9092`. tstorm отдаёт
 синтетический scrape на `127.0.0.1:9091`.

@@ -13,7 +13,7 @@ func newServeCommands(f *configFlags) *cobra.Command {
 	var address string
 	var refresh time.Duration
 	prometheus := &cobra.Command{
-		Use: "prometheus", Short: "Serve a local synthetic metrics snapshot at /metrics", Args: cobra.NoArgs,
+		Use: "prometheus", Short: "Publish local synthetic metrics to HTTP or a file", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := f.load(cmd)
 			if err != nil {
