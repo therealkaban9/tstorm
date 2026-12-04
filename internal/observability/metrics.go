@@ -19,6 +19,7 @@ type Pipeline struct {
 	queueCount, queueBytes, lag, workers                    atomic.Int64
 	workNS                                                  atomic.Uint64
 	workBatches                                             atomic.Uint64
+	scheduleLatency, workLatency                            latencyHistogram
 }
 
 func (p *Pipeline) Schedule(planned, enqueued, missed, evicted uint64, depth int, bytes int64, lag time.Duration) {
@@ -32,6 +33,7 @@ func (p *Pipeline) Schedule(planned, enqueued, missed, evicted uint64, depth int
 	p.queueCount.Store(int64(depth))
 	p.queueBytes.Store(bytes)
 	p.lag.Store(int64(lag))
+	p.scheduleLatency.observe(lag)
 }
 
 func (p *Pipeline) Work(generated, attempts, accepted, rejected, unknown, bytes uint64, elapsed time.Duration) {
@@ -46,6 +48,7 @@ func (p *Pipeline) Work(generated, attempts, accepted, rejected, unknown, bytes 
 	p.bytes.Add(bytes)
 	p.workNS.Add(uint64(elapsed))
 	p.workBatches.Add(1)
+	p.workLatency.observe(elapsed)
 }
 
 func (p *Pipeline) Workers(count int) {
@@ -91,11 +94,16 @@ func metricLabel(value string) string {
 	return strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "\n", "\\n").Replace(value)
 }
 
+func pipelineLabels(entry namedPipeline) string {
+	return `pipeline="` + metricLabel(entry.name) + `",signal="` + metricLabel(entry.signal) + `"`
+}
+
 func (r *Registry) Write(w io.Writer) error {
 	var text strings.Builder
 	for _, entry := range r.pipelines {
 		p := entry.data
-		label := "{pipeline=\"" + metricLabel(entry.name) + "\",signal=\"" + metricLabel(entry.signal) + "\"} "
+		labels := pipelineLabels(entry)
+		label := "{" + labels + "} "
 		emit := func(name, value string) {
 			text.WriteString(name)
 			text.WriteString(label)
@@ -108,6 +116,7 @@ func (r *Registry) Write(w io.Writer) error {
 		}{
 			{"tstorm_scheduled_total", p.planned.Load()}, {"tstorm_enqueued_total", p.enqueued.Load()},
 			{"tstorm_missed_total", p.missed.Load()}, {"tstorm_evicted_total", p.evicted.Load()},
+			{"tstorm_dropped_total", p.missed.Load() + p.evicted.Load()},
 			{"tstorm_generated_total", p.generated.Load()}, {"tstorm_export_attempts_total", p.attempts.Load()},
 			{"tstorm_accepted_total", p.accepted.Load()}, {"tstorm_rejected_total", p.rejected.Load()},
 			{"tstorm_unknown_total", p.unknown.Load()}, {"tstorm_export_bytes_total", p.bytes.Load()},
@@ -115,12 +124,21 @@ func (r *Registry) Write(w io.Writer) error {
 		} {
 			emit(c.name, strconv.FormatUint(c.value, 10))
 		}
-		emit("tstorm_work_seconds_total", strconv.FormatFloat(float64(p.workNS.Load())/1e9, 'g', -1, 64))
-		emit("tstorm_scheduler_lag_seconds", strconv.FormatFloat(float64(p.lag.Load())/1e9, 'g', -1, 64))
+		emit("tstorm_work_seconds_total", seconds(float64(p.workNS.Load())))
+		emit("tstorm_scheduler_lag_seconds", seconds(float64(p.lag.Load())))
 		emit("tstorm_queue_batches", strconv.FormatInt(p.queueCount.Load(), 10))
 		emit("tstorm_queue_bytes", strconv.FormatInt(p.queueBytes.Load(), 10))
 		emit("tstorm_workers", strconv.FormatInt(p.workers.Load(), 10))
 	}
+	text.WriteString("# TYPE tstorm_scheduler_lag_duration_seconds histogram\n")
+	for _, entry := range r.pipelines {
+		entry.data.scheduleLatency.write(&text, "tstorm_scheduler_lag_duration_seconds", pipelineLabels(entry))
+	}
+	text.WriteString("# TYPE tstorm_work_duration_seconds histogram\n")
+	for _, entry := range r.pipelines {
+		entry.data.workLatency.write(&text, "tstorm_work_duration_seconds", pipelineLabels(entry))
+	}
+
 	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/sched/goroutines:goroutines"}, {Name: "/gc/cycles/total:gc-cycles"}}
 	metrics.Read(samples)
 	_, _ = fmt.Fprintf(&text, "tstorm_runtime_heap_bytes %d\ntstorm_runtime_goroutines %d\ntstorm_runtime_gc_cycles_total %d\n",
