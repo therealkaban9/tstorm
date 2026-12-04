@@ -9,6 +9,12 @@ fi
 
 image=${1:-"$root/docs/assets/tstorm-icon.png"}
 output=${2:-"$root/bin/banner-examples"}
+size=${BANNER_SIZE:-74x37}
+if [[ ! $size =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]]; then
+  printf 'BANNER_SIZE must be WIDTHxHEIGHT in character cells.\n' >&2
+  exit 2
+fi
+dimensions=${size/x/,}
 vendor="$root/opensouces-repos"
 converter=${ASCII_IMAGE_CONVERTER_BIN:-}
 chafa=${CHAFA_BIN:-}
@@ -40,9 +46,9 @@ if [[ -z $converter ]]; then
 fi
 
 mkdir -p "$output"
-"$converter" --dimensions 74,37 "$image" > "$output/converter-ascii.txt"
-"$converter" --dimensions 74,37 --complex "$image" > "$output/converter-detailed.txt"
-"$converter" --dimensions 74,37 --braille --dither "$image" > "$output/converter-braille.txt"
-"$chafa" --format symbols --symbols ascii --colors none --size 74x37 -- "$image" > "$output/chafa-ascii.txt"
-"$chafa" --format symbols --symbols block --colors 256 --size 74x37 -- "$image" > "$output/chafa-color.ans"
+"$converter" --dimensions "$dimensions" "$image" > "$output/converter-ascii.txt"
+"$converter" --dimensions "$dimensions" --complex "$image" > "$output/converter-detailed.txt"
+"$converter" --dimensions "$dimensions" --braille --dither "$image" > "$output/converter-braille.txt"
+"$chafa" --format symbols --symbols ascii --colors none --dither none --size "$size" -- "$image" > "$output/chafa-ascii.txt"
+"$chafa" --format symbols --symbols block --colors 256 --size "$size" -- "$image" > "$output/chafa-color.ans"
 printf 'Banner examples: %s\n' "$output"

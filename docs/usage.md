@@ -180,3 +180,17 @@ cat bin/banner-examples/chafa-color.ans
 ```
 
 Pass an image and an output directory as optional positional arguments. The default image is the project mascot. The generated examples are independent of the built-in tstorm banner.
+
+### Compare facial detail
+
+With Python 3 and Pillow installed, run the face comparison script. It renders the full mascot at 100×50 cells and the original face crop at 74×30 cells, both with and without a contrast boost. Each directory contains plain ASCII, detailed ASCII, Braille, and color samples. Chafa's ASCII sample uses no dithering.
+
+```sh
+./scripts/compare-banner-face.sh
+cat bin/banner-face/full/chafa-ascii.txt
+cat bin/banner-face/face/chafa-ascii.txt
+cat bin/banner-face/face-contrast/chafa-ascii.txt
+cat bin/banner-face/face/converter-braille.txt
+```
+
+Pass a different output directory as the first argument. For a single image at a custom size, set `BANNER_SIZE=WIDTHxHEIGHT` when calling `render-banner-examples.sh`.
