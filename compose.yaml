@@ -53,10 +53,27 @@ services:
     mem_limit: 256m
     networks: [metrics-push]
 
+  tempo:
+    profiles: [tempo]
+    image: grafana/tempo:3.1.1
+    command: ["-config.file=/etc/tempo.yaml", "-target=all"]
+    ports:
+      - "127.0.0.1:${TSTORM_TEMPO_PORT:-3200}:3200"
+      - "127.0.0.1:${TSTORM_TEMPO_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${TSTORM_TEMPO_HTTP_PORT:-4318}:4318"
+    volumes:
+      - ./deployments/sandbox/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    cpus: 1.0
+    mem_limit: 512m
+    networks: [traces]
+
 networks:
   scrape:
   metrics-push:
+  traces:
 
 volumes:
   prometheus-data:
   victoriametrics-data:
+  tempo-data:

@@ -110,3 +110,15 @@ make sandbox-victoriametrics-down
 к `unknown_samples`, поскольку протокол не подтверждает отдельные записи.
 Для проверки сохранения используется запрос к VictoriaMetrics.
 [Спецификация Remote Write 1.0](https://prometheus.io/docs/specs/prw/remote_write_spec/)
+
+## Синтетические трейсы и Tempo
+
+```sh
+make sandbox-tempo-up
+./bin/tstorm run traces --config configs/examples/traces-tempo.yaml --duration 5s
+make test-tempo
+make sandbox-tempo-down
+```
+
+Команда принимает темп в traces/s и показывает доставку в spans. Тест отправляет
+трейсы через OTLP HTTP и gRPC и извлекает их по trace ID.

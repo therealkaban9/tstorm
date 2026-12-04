@@ -23,6 +23,10 @@ func newRunCommands(f *configFlags) *cobra.Command {
 			func(cmd *cobra.Command, cfg config.Scenario) (any, error) {
 				return localrun.RunMetrics(cmd.Context(), cfg)
 			}),
+		newRunCommand(f, "traces", "Run one synthetic trace pipeline", "traces/s", localrun.CheckTraces,
+			func(cmd *cobra.Command, cfg config.Scenario) (any, error) {
+				return localrun.RunTraces(cmd.Context(), cfg)
+			}),
 	)
 	return group
 }

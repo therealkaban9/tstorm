@@ -1,0 +1,296 @@
+package localrun
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"math"
+	"net/http"
+	"os"
+	"time"
+
+	otlp "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/protobuf/proto"
+
+	"tstorm/internal/config"
+	"tstorm/internal/engine"
+	"tstorm/internal/exporter"
+	"tstorm/internal/scheduler"
+	"tstorm/internal/telemetry/traces"
+)
+
+type tracePlan struct {
+	pipeline                     config.Pipeline
+	target                       config.Exporter
+	generator                    traces.Generator
+	profile                      scheduler.LoadProfile
+	queueSize, maxBytes, workers int
+}
+
+var traceOperations = map[string]traces.Operation{
+	"http":       {Service: "gateway", Name: "GET /items"},
+	"grpc":       {Service: "orders", Name: "Orders/Get"},
+	"postgresql": {Service: "postgresql", Name: "SELECT orders"},
+	"mysql":      {Service: "mysql", Name: "SELECT orders"},
+	"mongodb":    {Service: "mongodb", Name: "find orders"},
+	"valkey":     {Service: "valkey", Name: "GET order"},
+	"redis":      {Service: "redis", Name: "GET order"},
+	"kafka":      {Service: "kafka", Name: "publish orders"},
+}
+
+func makeTracePlan(cfg config.Scenario) (tracePlan, error) {
+	if err := config.Validate(cfg); err != nil {
+		return tracePlan{}, err
+	}
+	if len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != "traces" || cfg.Pipelines[0].RateUnit != "traces_per_second" || cfg.Scheduler.Mode != "open_loop" {
+		return tracePlan{}, fmt.Errorf("run traces requires one open-loop pipeline in traces_per_second")
+	}
+	p := cfg.Pipelines[0]
+	if len(p.Exporters) != 1 || p.Fanout != (config.Fanout{}) {
+		return tracePlan{}, fmt.Errorf("run traces requires one exporter")
+	}
+	target := cfg.Exporters[p.Exporters[0]]
+	if target.Type != "discard" && target.Type != "otlp_grpc" && target.Type != "otlp_http" {
+		return tracePlan{}, fmt.Errorf("run traces supports discard, otlp_grpc and otlp_http")
+	}
+	if (target.Encoding != "" && target.Encoding != "protobuf") || (target.Compression != "" &&
+		(target.Type != "otlp_grpc" || target.Compression != "gzip")) {
+		return tracePlan{}, fmt.Errorf("unsupported trace encoding or compression")
+	}
+	if cfg.Observability.Metrics.Enabled || cfg.Observability.Health.Enabled || cfg.Observability.Pprof.Enabled || cfg.Runtime.GOMAXPROCS != 0 || cfg.Report.Enabled {
+		return tracePlan{}, fmt.Errorf("run traces supports the final stderr summary")
+	}
+	g := cfg.Generators[p.Generator]
+	t := g.Topology
+	if t.Type == "" {
+		t = config.Topology{Type: "random_tree", MinDepth: 1, MaxDepth: 3, MinSpans: 1, MaxSpans: 8, MaxChildren: 4}
+	}
+	opts := traces.Options{Seed: uint64(cfg.Runtime.Seed), Topology: t.Type, MinDepth: t.MinDepth, MaxDepth: t.MaxDepth, MinSpans: t.MinSpans, MaxSpans: t.MaxSpans, MaxChildren: t.MaxChildren,
+		Duration: 10 * time.Millisecond, ErrorRate: g.ErrorRate}
+	if len(g.Providers) == 0 {
+		opts.Operations = append(opts.Operations, traceOperations["http"])
+	}
+	for _, p := range g.Providers {
+		op, ok := traceOperations[p.Type]
+		if !ok {
+			return tracePlan{}, fmt.Errorf("unsupported trace provider %q", p.Type)
+		}
+		opts.Operations = append(opts.Operations, op)
+		opts.Weights = append(opts.Weights, p.Weight)
+	}
+	size, err := config.ByteSize(p.Batch.MaxBytes)
+	if err != nil || size > math.MaxInt32 || size < 256 || int64(t.MaxSpans) > size/256 {
+		return tracePlan{}, fmt.Errorf("maximum trace size exceeds batch byte budget")
+	}
+	queueBytes, err := config.ByteSize(p.Queue.MaxBytes)
+	if err != nil {
+		return tracePlan{}, err
+	}
+	mem, err := config.ByteSize(cfg.Runtime.Limits.MemorySoftLimit)
+	if err != nil {
+		return tracePlan{}, err
+	}
+	workers := cfg.Runtime.Workers
+	if p.Workers != nil {
+		workers = *p.Workers
+	}
+	queueSize := int(min(int64(p.Queue.Capacity), min(queueBytes, mem/4)/jobReservationBytes))
+	if queueSize == 0 || size > mem/4/int64(workers) {
+		return tracePlan{}, fmt.Errorf("trace queues or workers exceed memory budget")
+	}
+	generator, err := traces.New(opts)
+	if err != nil {
+		return tracePlan{}, err
+	}
+	profiles, err := config.BuildProfiles(cfg)
+	if err != nil {
+		return tracePlan{}, err
+	}
+	return tracePlan{p, target, generator, profiles[p.Profile], queueSize, int(size), workers}, nil
+}
+
+// CheckTraces validates the standalone trace pipeline without opening sockets.
+func CheckTraces(cfg config.Scenario) error { _, err := makeTracePlan(cfg); return err }
+
+type traceSink interface {
+	SendTraces(context.Context, *otlp.ExportTraceServiceRequest, int) (engine.ExportResult, error)
+	Close(context.Context) error
+}
+
+type discardTraces struct{}
+
+func (discardTraces) SendTraces(ctx context.Context, _ *otlp.ExportTraceServiceRequest, count int) (engine.ExportResult, error) {
+	return exporter.Discard{}.Send(ctx, nil, count)
+}
+func (discardTraces) Close(context.Context) error { return nil }
+
+func configuredTLS(options *config.TLS) (*tls.Config, error) {
+	if options == nil || !options.Enabled {
+		return nil, nil
+	}
+	settings := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: options.InsecureSkipVerify}
+	if options.CAFile == "" {
+		return settings, nil
+	}
+	data, err := os.ReadFile(options.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read exporter CA: %w", err)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("load system roots: %w", err)
+	}
+	if !roots.AppendCertsFromPEM(data) {
+		return nil, fmt.Errorf("exporter CA file contains no certificates")
+	}
+	settings.RootCAs = roots
+	return settings, nil
+}
+
+func openTraceSink(plan tracePlan, transport config.Transport) (traceSink, error) {
+	target := plan.target
+	if target.Type == "discard" {
+		return discardTraces{}, nil
+	}
+	tlsConfig, err := configuredTLS(target.TLS)
+	if err != nil {
+		return nil, err
+	}
+	var token string
+	if target.Auth != nil {
+		token = target.Auth.Token()
+	}
+	if target.Type == "otlp_grpc" {
+		return exporter.NewGRPC(exporter.GRPCOptions{Endpoint: target.Endpoint, Timeout: transport.Timeout, Keepalive: transport.Keepalive,
+			MaxInFlight: transport.MaxInFlight, MaxMessageBytes: plan.maxBytes, TLSConfig: tlsConfig,
+			Insecure: target.TLS != nil && !target.TLS.Enabled, BearerToken: token, Gzip: target.Compression == "gzip"})
+	}
+	headers := make(http.Header)
+	if token != "" {
+		headers.Set("Authorization", "Bearer "+token)
+	}
+	return exporter.NewOTLPHTTP(exporter.HTTPOptions{Endpoint: target.Endpoint, Timeout: transport.Timeout, DialTimeout: transport.Timeout,
+		IdleTimeout: max(transport.Keepalive, time.Second), MaxInFlight: transport.MaxInFlight, MaxResponseBytes: 64 << 10, Header: headers,
+		TLSConfig: tlsConfig, HTTP2: true}, plan.maxBytes)
+}
+
+type TraceResult struct {
+	Scheduled uint64 `json:"scheduled_traces"`
+	Generated uint64 `json:"generated_traces"`
+	Missed    uint64 `json:"missed_traces"`
+	Evicted   uint64 `json:"evicted_traces"`
+	Spans     uint64 `json:"generated_spans"`
+	Accepted  uint64 `json:"accepted_spans"`
+	Rejected  uint64 `json:"rejected_spans"`
+	Unknown   uint64 `json:"unknown_spans"`
+	Attempts  int    `json:"export_attempts"`
+}
+
+type traceWorker struct {
+	workspace traces.Workspace
+	result    TraceResult
+	scratch   []traces.Span
+}
+
+// RunTraces generates traces and exports typed OTLP batches.
+func RunTraces(ctx context.Context, cfg config.Scenario) (TraceResult, error) {
+	var result TraceResult
+	plan, err := makeTracePlan(cfg)
+	if err != nil {
+		return result, err
+	}
+	queue, err := engine.NewQueue[scheduler.Batch](plan.queueSize, int64(plan.queueSize)*jobReservationBytes, engine.QueuePolicy(plan.pipeline.Queue.Policy))
+	if err != nil {
+		return result, err
+	}
+	sink, err := openTraceSink(plan, cfg.Transport)
+	if err != nil {
+		return result, err
+	}
+	policy := exporter.RetryPolicy{MaxAttempts: 1}
+	if r := cfg.Transport.Retry; r.Enabled {
+		policy = exporter.RetryPolicy{MaxAttempts: r.MaxAttempts, InitialBackoff: r.InitialBackoff, MaxBackoff: r.MaxBackoff, Jitter: r.Jitter, RetryUnknown: r.RetryUnknown}
+	}
+	workers := make([]traceWorker, plan.workers)
+	handlers := make([]engine.Handler[scheduler.Batch], plan.workers)
+	for i := range handlers {
+		worker := &workers[i]
+		handlers[i] = func(ctx context.Context, job scheduler.Batch) error {
+			return worker.process(ctx, job, plan, sink, policy)
+		}
+	}
+	_, err = engine.RunLifecycle(ctx, queue, handlers, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
+		Schedule: func(ctx context.Context) error {
+			return scheduler.Run(ctx, scheduler.Settings{Duration: cfg.Runtime.Duration, Resolution: min(cfg.Scheduler.Resolution, plan.pipeline.Batch.FlushInterval),
+				MaxCatchup: min(cfg.Scheduler.MaxCatchupBurst, plan.queueSize)}, plan.profile, nil,
+				func(ctx context.Context, job scheduler.Batch) (int, error) {
+					admission, err := queue.Push(ctx, job, int64(job.Count)*jobReservationBytes)
+					if admission.Accepted {
+						result.Evicted += uint64(admission.DroppedBytes) / jobReservationBytes
+						return job.Count, err
+					}
+					return 0, err
+				}, func(t scheduler.Tick) { result.Scheduled += t.Planned; result.Missed += t.Missed })
+		},
+		Close: sink.Close,
+	})
+	for _, w := range workers {
+		result.Generated += w.result.Generated
+		result.Spans += w.result.Spans
+		result.Accepted += w.result.Accepted
+		result.Rejected += w.result.Rejected
+		result.Unknown += w.result.Unknown
+		result.Attempts += w.result.Attempts
+	}
+	return result, err
+}
+
+func (w *traceWorker) process(ctx context.Context, job scheduler.Batch, plan tracePlan, sink traceSink, policy exporter.RetryPolicy) error {
+	request := &otlp.ExportTraceServiceRequest{}
+	count, size, items := 0, 0, 0
+	flush := func() error {
+		if count == 0 {
+			return nil
+		}
+		report, err := exporter.ExportWithRetry(ctx, policy, func(ctx context.Context) (engine.ExportResult, error) {
+			return sink.SendTraces(ctx, request, count)
+		})
+		w.result.Accepted += uint64(report.Result.Accepted)
+		w.result.Rejected += uint64(report.Result.Rejected)
+		w.result.Unknown += uint64(report.Result.Unknown)
+		w.result.Attempts += report.Attempts
+		clear(request.ResourceSpans)
+		request.ResourceSpans = request.ResourceSpans[:0]
+		count, size, items = 0, 0, 0
+		return err
+	}
+	for i := range job.Count {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		trace := w.workspace.Generate(plan.generator, w.scratch[:0], job.Sequence+uint64(i), job.Timestamp)
+		w.scratch = trace.Spans
+		w.result.Generated++
+		w.result.Spans += uint64(len(trace.Spans))
+		var encoded otlp.ExportTraceServiceRequest
+		if plan.target.Type != "discard" {
+			encoded.ResourceSpans = traces.AppendOTLP(nil, trace)
+		}
+		payload := proto.Size(&encoded)
+		if payload > plan.maxBytes {
+			w.result.Rejected += uint64(len(trace.Spans))
+			return fmt.Errorf("generated trace exceeds batch limit")
+		}
+		if size+payload > plan.maxBytes || items == plan.pipeline.Batch.MaxItems {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		request.ResourceSpans = append(request.ResourceSpans, encoded.ResourceSpans...)
+		count += len(trace.Spans)
+		items++
+		size += payload
+	}
+	return flush()
+}

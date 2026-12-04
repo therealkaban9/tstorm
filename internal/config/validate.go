@@ -197,7 +197,7 @@ func validateGenerator(path string, g Generator, maxSeries int) error {
 		return invalid(path, "invalid message bounds")
 	}
 	t := g.Topology
-	if t.Type != "" && (!oneOf(t.Type, "chain", "fanout", "random_tree", "fixed") ||
+	if t.Type != "" && (!oneOf(t.Type, "chain", "fanout", "balanced_tree", "random_tree", "fixed") ||
 		t.MinDepth <= 0 || t.MaxDepth < t.MinDepth || t.MinSpans <= 0 || t.MaxSpans < t.MinSpans || t.MaxChildren <= 0) {
 		return invalid(path+".topology", "invalid topology or bounds")
 	}
