@@ -87,3 +87,39 @@ func TestPublishFileSnapshotKeepsLastSnapshotOnOverflow(t *testing.T) {
 		t.Fatalf("last snapshot changed: %v", err)
 	}
 }
+
+func TestMetricLabelDomains(t *testing.T) {
+	data, err := os.ReadFile("../../configs/examples/scrape.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(bytes.NewReader(data), func(string) (string, bool) { return "", false }, config.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generator := cfg.Generators["metrics"]
+	generator.Cardinality.ActiveSeries = 6
+	generator.MetricTypes = map[string]float64{"gauge": 1}
+	generator.Labels = map[string]config.Label{"zone": {Cardinality: 2}, "node": {Cardinality: 3}}
+	cfg.Generators["metrics"] = generator
+	plan, err := makeScrapePlan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identities := make(map[string]bool)
+	for _, point := range plan.families[0].Points {
+		labels := point.Series.Labels(nil)
+		if len(labels) != 2 || labels[0].Name != "node" || labels[1].Name != "zone" {
+			t.Fatalf("unexpected labels: %v", labels)
+		}
+		identities[point.Series.Key()] = true
+	}
+	if len(identities) != 6 {
+		t.Fatalf("expected 6 unique series, got %d", len(identities))
+	}
+	generator.Cardinality.ActiveSeries = 7
+	cfg.Generators["metrics"] = generator
+	if _, err := makeScrapePlan(cfg); err == nil {
+		t.Fatal("configured more series than label domain permits")
+	}
+}

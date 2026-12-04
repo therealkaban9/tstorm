@@ -158,6 +158,9 @@ func TestVictoriaMetricsStoresGeneratedSamples(t *testing.T) {
 	server.Endpoint = strings.TrimRight(address, "/") + "/api/v1/write"
 	cfg.Exporters["remote"] = server
 	cfg.Runtime.Duration = 300 * time.Millisecond
+	generator := cfg.Generators["metrics"]
+	generator.Labels = map[string]config.Label{"node": {Cardinality: 5}, "target_zone": {Cardinality: 2}}
+	cfg.Generators["metrics"] = generator
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	start := time.Now().UnixMilli()
@@ -165,7 +168,7 @@ func TestVictoriaMetricsStoresGeneratedSamples(t *testing.T) {
 	if err != nil || result.Scheduled != 30 || result.Unknown != 30 || result.Remaining != 0 {
 		t.Fatalf("run = %+v, %v", result, err)
 	}
-	params := url.Values{"match[]": {"synthetic_requests_total"}, "start": {strconv.FormatInt(start/1000, 10)}}
+	params := url.Values{"match[]": {`synthetic_requests_total{node="4",target_zone="1"}`}, "start": {strconv.FormatInt(start/1000, 10)}}
 	client := &http.Client{Timeout: 2 * time.Second}
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
@@ -178,7 +181,7 @@ func TestVictoriaMetricsStoresGeneratedSamples(t *testing.T) {
 		if err == nil {
 			data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 			closeErr := resp.Body.Close()
-			if readErr == nil && closeErr == nil && resp.StatusCode == http.StatusOK && bytes.Contains(data, []byte("synthetic_requests_total")) {
+			if readErr == nil && closeErr == nil && resp.StatusCode == http.StatusOK && bytes.Contains(data, []byte(`"target_zone":"1"`)) && bytes.Contains(data, []byte(`"node":"4"`)) {
 				return
 			}
 		}

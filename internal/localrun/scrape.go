@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -73,7 +75,7 @@ func makeScalarCatalog(cfg config.Scenario, p config.Pipeline) (scrapePlan, erro
 
 func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bool) (scrapePlan, error) {
 	g := cfg.Generators[p.Generator]
-	if len(g.Presets) != 0 || len(g.Labels) != 0 || g.Cardinality.ChurnPerSecond != 0 || g.ExemplarRatio != 0 {
+	if len(g.Presets) != 0 || g.Cardinality.ChurnPerSecond != 0 || g.ExemplarRatio != 0 {
 		return scrapePlan{}, fmt.Errorf("metrics mode supports a fixed series catalog")
 	}
 	series := g.Cardinality.ActiveSeries
@@ -132,6 +134,21 @@ func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bo
 	if total <= 0 || math.IsInf(total, 0) {
 		return scrapePlan{}, fmt.Errorf("combined metric weight must be positive and finite")
 	}
+	labelNames := slices.Sorted(maps.Keys(g.Labels))
+	labelCapacity := series
+	bytesPerSample := int64(64)
+	if len(labelNames) > 0 {
+		labelCapacity = 1
+		for _, name := range labelNames {
+			cardinality := g.Labels[name].Cardinality
+			if labelCapacity > series/cardinality {
+				labelCapacity = series
+			} else {
+				labelCapacity *= cardinality
+			}
+			bytesPerSample += int64(len(name) + 4 + len(strconv.Itoa(cardinality-1)))
+		}
+	}
 	var cumulative float64
 	var assigned int
 	var expanded int64
@@ -139,11 +156,14 @@ func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bo
 		cumulative += specs[i].weight
 		next := int(math.Round(float64(series) * (cumulative / total)))
 		count := next - assigned
+		if count > labelCapacity {
+			return scrapePlan{}, fmt.Errorf("label domains cannot represent %d series for %s", count, specs[i].family.Name)
+		}
 		specs[i].count = count
 		assigned = next
 		expanded += int64(count) * int64(specs[i].width)
 	}
-	if expanded > mem/512 || expanded > limit/64 {
+	if expanded > mem/max(512, bytesPerSample*4) || expanded > limit/bytesPerSample {
 		return scrapePlan{}, fmt.Errorf("scrape catalog exceeds configured memory or payload budget")
 	}
 
@@ -170,13 +190,24 @@ func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bo
 			return scrapePlan{}, err
 		}
 	}
+	labels := make([]metrics.Label, max(1, len(labelNames)))
 	for _, spec := range specs {
 		if spec.count == 0 {
 			continue
 		}
 		snapshot := metrics.FamilySnapshot{Family: spec.family, Points: make([]metrics.Point, 0, spec.count)}
 		for index := range spec.count {
-			series, err := metrics.NewSeries(spec.family, []metrics.Label{{Name: "series", Value: strconv.Itoa(index)}})
+			if len(labelNames) == 0 {
+				labels[0] = metrics.Label{Name: "series", Value: strconv.Itoa(index)}
+			} else {
+				digits := index
+				for i, name := range labelNames {
+					cardinality := g.Labels[name].Cardinality
+					labels[i] = metrics.Label{Name: name, Value: strconv.Itoa(digits % cardinality)}
+					digits /= cardinality
+				}
+			}
+			series, err := metrics.NewSeries(spec.family, labels)
 			if err != nil {
 				return scrapePlan{}, err
 			}

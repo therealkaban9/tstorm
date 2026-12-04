@@ -186,6 +186,9 @@ func validateGenerator(path string, g Generator, maxSeries int) error {
 		return invalid(path+".cardinality", "invalid active series or churn")
 	}
 	for _, name := range slices.Sorted(maps.Keys(g.Labels)) {
+		if !envName.MatchString(name) || strings.HasPrefix(name, "__") || oneOf(name, "le", "quantile") {
+			return invalid(path+".labels."+name, "invalid or reserved label name")
+		}
 		if g.Labels[name].Cardinality <= 0 {
 			return invalid(path+".labels."+name+".cardinality", "must be positive")
 		}
