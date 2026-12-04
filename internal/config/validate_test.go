@@ -67,23 +67,11 @@ func TestExamplesMatchSchema(t *testing.T) {
 }
 
 func TestCanonicalScenario(t *testing.T) {
-	data, err := os.ReadFile("../../tstorm-agent-plan.md")
+	data, err := os.ReadFile("testdata/canonical.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, tail, ok := strings.Cut(string(data), "## 13. Canonical YAML configuration")
-	if !ok {
-		t.Fatal("canonical section missing")
-	}
-	_, tail, ok = strings.Cut(tail, "```yaml\n")
-	if !ok {
-		t.Fatal("canonical YAML missing")
-	}
-	fixture, _, ok := strings.Cut(tail, "\n```")
-	if !ok {
-		t.Fatal("canonical YAML missing closing fence")
-	}
-	cfg, err := Load(strings.NewReader(fixture), mapLookup(nil), Overrides{})
+	cfg, err := Load(bytes.NewReader(data), mapLookup(nil), Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}

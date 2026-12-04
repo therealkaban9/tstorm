@@ -1,0 +1,122 @@
+apiVersion: tstorm/v1
+kind: Scenario
+metadata:
+  name: observability-stress
+  description: Mixed telemetry workload
+runtime:
+  duration: 30m
+  seed: 42
+  workers: 16
+  gomaxprocs: 8
+  shutdown_timeout: 30s
+  limits:
+    memory_soft_limit: 2GiB
+    max_queue_bytes: 256MiB
+    max_active_series: 2000000
+    max_payload_bytes: 16MiB
+scheduler:
+  mode: open_loop
+  resolution: 10ms
+  max_catchup_burst: 10000
+  overload_policy: drop_newest
+faker: {mode: hybrid, locale: en_US}
+compatibility: {unsupported_feature: error}
+profiles:
+  metrics-load: {type: staircase, start: 10000, step: 10000, interval: 30s, max: 200000}
+  logs-load: {type: spike, baseline: 20000, peak: 100000, interval: 60s, spike_duration: 10s}
+  traces-load: {type: sine, baseline: 5000, amplitude: 3000, period: 120s}
+generators:
+  metrics:
+    type: prometheus
+    presets: [node-exporter, kubernetes, http-server]
+    cardinality: {active_series: 500000, churn_per_second: 100}
+    metric_types: {counter: 35, gauge: 35, histogram: 20, summary: 5, native_histogram: 5}
+    labels:
+      service: {cardinality: 100}
+      namespace: {cardinality: 20}
+      pod: {cardinality: 5000}
+    exemplar_ratio: 0.01
+  logs:
+    type: synthetic
+    styles:
+      - {name: nginx.access.combined, weight: 30}
+      - {name: python.worker, weight: 20}
+      - {name: python.traceback, weight: 10}
+      - {name: java.logback, weight: 20}
+      - {name: java.stacktrace, weight: 10}
+      - {name: json, weight: 10}
+    message_size: {distribution: lognormal, min_bytes: 128, max_bytes: 16384, median_bytes: 512}
+  traces:
+    type: synthetic
+    topology: {type: random_tree, min_depth: 1, max_depth: 6, min_spans: 3, max_spans: 60, max_children: 5}
+    providers:
+      - {type: http, weight: 30}
+      - {type: grpc, weight: 20}
+      - {type: postgresql, weight: 20}
+      - {type: mongodb, weight: 10}
+      - {type: valkey, weight: 10}
+      - {type: kafka, weight: 10}
+    error_rate: 0.05
+exporters:
+  victoria-metrics:
+    type: prometheus_remote_write
+    version: "1.0"
+    endpoint: http://victoriametrics:8428/api/v1/write
+    compression: snappy
+  otel-collector:
+    type: otlp_grpc
+    endpoint: otel-collector:4317
+    tls: {enabled: false}
+  victoria-logs:
+    type: victoria_logs_jsonline
+    endpoint: http://victorialogs:9428/insert/jsonline
+    compression: gzip
+  tempo:
+    type: otlp_grpc
+    endpoint: tempo:4317
+    tls: {enabled: false}
+  victoria-traces:
+    type: otlp_http
+    endpoint: http://victoriatraces:10428/insert/opentelemetry/v1/traces
+    encoding: protobuf
+    compression: gzip
+pipelines:
+  - name: metrics
+    signal: metrics
+    generator: metrics
+    profile: metrics-load
+    rate_unit: samples_per_second
+    workers: 8
+    batch: {max_items: 5000, max_bytes: 4MiB, flush_interval: 200ms}
+    queue: {capacity: 100000, max_bytes: 64MiB, policy: drop_newest}
+    exporters: [victoria-metrics]
+  - name: logs
+    signal: logs
+    generator: logs
+    profile: logs-load
+    rate_unit: records_per_second
+    workers: 4
+    batch: {max_items: 2000, max_bytes: 4MiB, flush_interval: 100ms}
+    queue: {capacity: 50000, max_bytes: 64MiB, policy: drop_newest}
+    exporters: [victoria-logs]
+  - name: traces
+    signal: traces
+    generator: traces
+    profile: traces-load
+    rate_unit: traces_per_second
+    workers: 8
+    batch: {max_items: 1000, max_bytes: 4MiB, flush_interval: 200ms}
+    queue: {capacity: 10000, max_bytes: 64MiB, policy: drop_newest}
+    fanout: {mode: independent, slow_exporter_policy: isolate}
+    exporters: [tempo, victoria-traces]
+transport:
+  timeout: 10s
+  max_in_flight: 16
+  keepalive: 30s
+  retry: {enabled: true, max_attempts: 3, initial_backoff: 100ms, max_backoff: 5s, jitter: 0.2}
+observability:
+  metrics: {enabled: true, listen: "0.0.0.0:9090", path: /metrics}
+  health: {enabled: true}
+  pprof: {enabled: false, listen: "127.0.0.1:6060"}
+  logging: {level: info, format: json}
+report: {enabled: true, interval: 5s, format: json, output: ./reports/result.json}
