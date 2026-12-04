@@ -188,3 +188,14 @@ demo-traces: build
 
 demo-mixed: build
 	$(BIN) run mixed --config configs/examples/mixed-collector.yaml
+
+.PHONY: sandbox-victoriatraces-up sandbox-victoriatraces-down test-victoriatraces
+
+sandbox-victoriatraces-up:
+	$(DOCKER) compose --profile victoriatraces up -d
+
+sandbox-victoriatraces-down:
+	$(DOCKER) compose --profile victoriatraces down
+
+test-victoriatraces:
+	TSTORM_VICTORIATRACES_URL="$(TSTORM_VICTORIATRACES_URL)" $(GO) test -tags=e2e -count=1 -run=TestVictoriaTracesStoresGeneratedTraces ./internal/sandboxtest

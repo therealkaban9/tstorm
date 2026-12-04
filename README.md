@@ -135,6 +135,18 @@ make sandbox-victorialogs-down
 Экспортёр поддерживает gzip и использует `service` как поле потока. Тест
 проверяет JSON, Nginx и multiline события Python и Java через API запросов.
 
+## Прямой экспорт трейсов в VictoriaTraces
+
+```sh
+make sandbox-victoriatraces-up
+./bin/tstorm run traces --config configs/examples/traces-victoriatraces.yaml --duration 5s
+make test-victoriatraces
+make sandbox-victoriatraces-down
+```
+
+Экспорт идёт через OTLP HTTP. E2E проверяет операцию и сервис по ID трейса
+в Jaeger API на том же HTTP-порту.
+
 ## Сценарий с несколькими сигналами
 
 ```sh

@@ -26,35 +26,9 @@ func TestTempoStoresGeneratedTraces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	fetch := func(path string) ([]byte, int, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+path, nil)
-		if err != nil {
-			return nil, 0, err
-		}
-		req.Header.Set("Accept", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, 0, err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-		return data, resp.StatusCode, err
-	}
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
-	wait := func(check func() bool) {
-		t.Helper()
-		for !check() {
-			select {
-			case <-ctx.Done():
-				t.Fatal("Tempo readiness or query deadline exceeded")
-			case <-ticker.C:
-			}
-		}
-	}
+	fetch, wait := traceReadback(t, ctx, address)
 	wait(func() bool { _, status, err := fetch("/ready"); return err == nil && status == http.StatusOK })
 	for _, transport := range []struct {
 		name, env string
@@ -85,4 +59,38 @@ func TestTempoStoresGeneratedTraces(t *testing.T) {
 			})
 		})
 	}
+}
+
+func traceReadback(t *testing.T, ctx context.Context, address string) (
+	func(string) ([]byte, int, error), func(func() bool),
+) {
+	t.Helper()
+	client := &http.Client{Timeout: 2 * time.Second}
+	fetch := func(path string) ([]byte, int, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+path, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("Accept", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		return data, resp.StatusCode, err
+	}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	t.Cleanup(ticker.Stop)
+	wait := func(check func() bool) {
+		t.Helper()
+		for !check() {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("trace readiness or query deadline exceeded for %s", address)
+			case <-ticker.C:
+			}
+		}
+	}
+	return fetch, wait
 }
