@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 
 	"github.com/spf13/cobra"
@@ -13,18 +14,32 @@ import (
 
 func newRunCommands(f *configFlags) *cobra.Command {
 	group := &cobra.Command{Use: "run", Short: "Run an implemented workload"}
+	group.AddCommand(
+		newRunCommand(f, "logs", "Run one local JSON logs pipeline", "records/s", localrun.CheckLogs,
+			func(cmd *cobra.Command, cfg config.Scenario) (any, error) {
+				return localrun.RunLogs(cmd.Context(), cfg, cmd.OutOrStdout())
+			}),
+		newRunCommand(f, "metrics", "Run one scalar metrics push pipeline", "samples/s", localrun.CheckMetrics,
+			func(cmd *cobra.Command, cfg config.Scenario) (any, error) {
+				return localrun.RunMetrics(cmd.Context(), cfg)
+			}),
+	)
+	return group
+}
+
+func newRunCommand(f *configFlags, signal, description, unit string, check func(config.Scenario) error, run func(*cobra.Command, config.Scenario) (any, error)) *cobra.Command {
 	var dryRun bool
 	var rate float64
-	logs := &cobra.Command{
-		Use: "logs", Short: "Run one local JSON logs pipeline", Args: cobra.NoArgs,
+	command := &cobra.Command{
+		Use: signal, Short: description, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := f.load(cmd)
 			if err != nil {
 				return err
 			}
 			if cmd.Flags().Changed("rate") {
-				if len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != "logs" {
-					return errors.New("--rate requires exactly one logs pipeline")
+				if len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != signal {
+					return fmt.Errorf("--rate requires exactly one %s pipeline", signal)
 				}
 				if rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
 					return errors.New("--rate must be finite and nonnegative")
@@ -32,17 +47,16 @@ func newRunCommands(f *configFlags) *cobra.Command {
 				cfg.Profiles[cfg.Pipelines[0].Profile] = config.Profile{Type: "constant", Rate: rate}
 			}
 			if dryRun {
-				if err := localrun.CheckLogs(cfg); err != nil {
+				if err := check(cfg); err != nil {
 					return err
 				}
 				return renderConfig(cmd, cfg)
 			}
-			result, err := localrun.RunLogs(cmd.Context(), cfg, cmd.OutOrStdout())
+			result, err := run(cmd, cfg)
 			return errors.Join(err, json.NewEncoder(cmd.ErrOrStderr()).Encode(result))
 		},
 	}
-	logs.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and render without opening sinks")
-	logs.Flags().Float64Var(&rate, "rate", 0, "Replace the selected profile with a constant records/s rate")
-	group.AddCommand(logs)
-	return group
+	command.Flags().BoolVar(&dryRun, "dry-run", false, "Validate and render without opening sinks")
+	command.Flags().Float64Var(&rate, "rate", 0, "Replace the selected profile with a constant "+unit+" rate")
+	return command
 }

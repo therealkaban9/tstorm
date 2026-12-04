@@ -60,6 +60,7 @@ type Batch struct {
 	Sequence  uint64
 	Timestamp time.Time
 	Count     int
+	Interval  time.Duration
 }
 
 // Tick accounts for a single scheduling interval or combined overdue interval.
@@ -123,7 +124,7 @@ func Run(ctx context.Context, settings Settings, profile LoadProfile, clock Cloc
 		var admitted int
 		var err error
 		if offer > 0 {
-			admitted, err = submit(ctx, Batch{Sequence: sequence, Timestamp: start.Add(previous), Count: offer})
+			admitted, err = submit(ctx, Batch{Sequence: sequence, Timestamp: start.Add(previous), Count: offer, Interval: end - previous})
 			if admitted < 0 || admitted > offer {
 				return errors.New("submit returned invalid admitted count")
 			}

@@ -39,9 +39,26 @@ func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
 		cfg.Report.Enabled || cfg.Runtime.GOMAXPROCS != 0 {
 		return scrapePlan{}, fmt.Errorf("serve prometheus supports the synthetic scrape endpoint only")
 	}
+	plan, err := makeScalarCatalog(cfg, p)
+	if err != nil {
+		return scrapePlan{}, err
+	}
+	profiles, err := config.BuildProfiles(cfg)
+	if err != nil {
+		return scrapePlan{}, err
+	}
+	profile, ok := profiles[p.Profile].(scheduler.Integrator)
+	if !ok {
+		return scrapePlan{}, fmt.Errorf("scrape profile requires interval integration")
+	}
+	plan.profile = profile
+	return plan, nil
+}
+
+func makeScalarCatalog(cfg config.Scenario, p config.Pipeline) (scrapePlan, error) {
 	g := cfg.Generators[p.Generator]
 	if len(g.Presets) != 0 || len(g.Labels) != 0 || g.Cardinality.ChurnPerSecond != 0 || g.ExemplarRatio != 0 {
-		return scrapePlan{}, fmt.Errorf("serve prometheus currently supports a fixed scalar series catalog")
+		return scrapePlan{}, fmt.Errorf("scalar metrics mode supports a fixed scalar series catalog")
 	}
 	series := g.Cardinality.ActiveSeries
 	if series == 0 {
@@ -63,7 +80,7 @@ func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
 		counterWeight, gaugeWeight = g.MetricTypes["counter"], g.MetricTypes["gauge"]
 		for kind := range g.MetricTypes {
 			if kind != "counter" && kind != "gauge" {
-				return scrapePlan{}, fmt.Errorf("serve prometheus currently supports counter and gauge series")
+				return scrapePlan{}, fmt.Errorf("scalar metrics mode supports counter and gauge series")
 			}
 		}
 	}
@@ -73,14 +90,6 @@ func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
 	}
 	counters := int(math.Round(float64(series) * (counterWeight / total)))
 
-	profiles, err := config.BuildProfiles(cfg)
-	if err != nil {
-		return scrapePlan{}, err
-	}
-	profile, ok := profiles[p.Profile].(scheduler.Integrator)
-	if !ok {
-		return scrapePlan{}, fmt.Errorf("scrape profile requires interval integration")
-	}
 	counter, err := metrics.NewCounter(1, 0)
 	if err != nil {
 		return scrapePlan{}, err
@@ -89,7 +98,7 @@ func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
 	if err != nil {
 		return scrapePlan{}, err
 	}
-	plan := scrapePlan{profile: profile, counter: counter, gauge: gauge, series: uint64(series), limit: limit}
+	plan := scrapePlan{counter: counter, gauge: gauge, series: uint64(series), limit: limit}
 	for _, spec := range []struct {
 		family metrics.Family
 		count  int

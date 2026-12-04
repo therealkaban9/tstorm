@@ -3,8 +3,10 @@
 package sandboxtest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -14,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"tstorm/internal/config"
 	"tstorm/internal/exporter"
+	"tstorm/internal/localrun"
 	"tstorm/internal/telemetry/metrics"
 )
 
@@ -132,6 +136,56 @@ func TestVictoriaMetricsStoresRemoteWrite(t *testing.T) {
 				t.Fatalf("stored %s=%v, want %v; error=%v", expression, value, spec.value, err)
 			case <-poll.C:
 			}
+		}
+	}
+}
+
+func TestVictoriaMetricsStoresGeneratedSamples(t *testing.T) {
+	address := os.Getenv("TSTORM_VICTORIAMETRICS_URL")
+	if address == "" {
+		t.Skip("set TSTORM_VICTORIAMETRICS_URL or run make test-victoriametrics")
+	}
+	file, err := os.Open("../../configs/examples/remote-write.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	cfg, err := config.Load(file, func(string) (string, bool) { return "", false }, config.Overrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := cfg.Exporters["remote"]
+	server.Endpoint = strings.TrimRight(address, "/") + "/api/v1/write"
+	cfg.Exporters["remote"] = server
+	cfg.Runtime.Duration = 300 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	start := time.Now().UnixMilli()
+	result, err := localrun.RunMetrics(ctx, cfg)
+	if err != nil || result.Scheduled != 30 || result.Unknown != 30 || result.Remaining != 0 {
+		t.Fatalf("run = %+v, %v", result, err)
+	}
+	params := url.Values{"match[]": {"synthetic_requests_total"}, "start": {strconv.FormatInt(start/1000, 10)}}
+	client := &http.Client{Timeout: 2 * time.Second}
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(address, "/")+"/api/v1/export?"+params.Encode(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			closeErr := resp.Body.Close()
+			if readErr == nil && closeErr == nil && resp.StatusCode == http.StatusOK && bytes.Contains(data, []byte("synthetic_requests_total")) {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("no generated counter samples were exported by VictoriaMetrics")
+		case <-tick.C:
 		}
 	}
 }

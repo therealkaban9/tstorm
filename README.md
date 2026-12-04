@@ -97,6 +97,14 @@ make sandbox-victoriametrics-down
 
 Тест отправляет подготовленные counter, gauge и classic histogram через
 реализацию Remote Write 1.0 и проверяет значения запросами к VictoriaMetrics.
-Порт по умолчанию — `127.0.0.1:8428`. Настройка генерации Remote Write из CLI
-отслеживается отдельно в [плане](plan.md).
+Порт по умолчанию — `127.0.0.1:8428`. CLI также отправляет counter и gauge через сценарий с одним воркером.
+Запускайте его после старта локального VictoriaMetrics:
+
+```sh
+./bin/tstorm run metrics --config configs/examples/remote-write.yaml
+```
+
+Ответ Remote Write подтверждает HTTP-обмен. Сводка относит эти samples
+к `unknown_samples`, поскольку протокол не подтверждает отдельные записи.
+Для проверки сохранения используется запрос к VictoriaMetrics.
 [Спецификация Remote Write 1.0](https://prometheus.io/docs/specs/prw/remote_write_spec/)

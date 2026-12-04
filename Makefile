@@ -115,4 +115,4 @@ sandbox-victoriametrics-down:
 	$(DOCKER) compose --profile victoriametrics down
 
 test-victoriametrics:
-	TSTORM_VICTORIAMETRICS_URL="$(TSTORM_VICTORIAMETRICS_URL)" $(GO) test -tags=e2e -count=1 -run=TestVictoriaMetricsStoresRemoteWrite ./internal/sandboxtest
+	TSTORM_VICTORIAMETRICS_URL="$(TSTORM_VICTORIAMETRICS_URL)" $(GO) test -tags=e2e -count=1 -run=TestVictoriaMetricsStores ./internal/sandboxtest

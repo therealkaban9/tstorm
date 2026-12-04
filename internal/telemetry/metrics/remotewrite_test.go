@@ -54,7 +54,7 @@ func TestRemoteLabelsSorted(t *testing.T) {
 	}
 	first, name, last := bytes.Index(remote.labelsWire, []byte("AZ")),
 		bytes.Index(remote.labelsWire, []byte("__name__")), bytes.Index(remote.labelsWire, []byte("last"))
-	if !(first >= 0 && first < name && name < last) {
+	if first < 0 || first >= name || name >= last {
 		t.Fatalf("labels not ordered: %q", remote.labelsWire)
 	}
 }
