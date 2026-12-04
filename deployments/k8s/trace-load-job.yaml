@@ -28,6 +28,10 @@ spec:
           imagePullPolicy: IfNotPresent
           args: [run, traces, --config, /etc/tstorm/scenario.yaml, --log-format, json]
           env:
+            - name: TSTORM_TRACE_RUN_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['batch.kubernetes.io/job-name']
             - name: TSTORM_TRACE_NAMESPACE
               valueFrom:
                 fieldRef: {fieldPath: metadata.uid}

@@ -748,6 +748,433 @@
           "sort": "desc"
         }
       }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "OTLP response latency",
+      "description": "Exchange time after acquiring a transport slot. HTTP includes reading the bounded response.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tstorm-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, exporter, protocol) (rate(tstorm_otlp_response_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p50 {{exporter}} {{protocol}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, exporter, protocol) (rate(tstorm_otlp_response_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p95 {{exporter}} {{protocol}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le, exporter, protocol) (rate(tstorm_otlp_response_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p99 {{exporter}} {{protocol}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "OTLP slot wait",
+      "description": "Time spent waiting for a transport concurrency slot.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tstorm-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 44,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, exporter, protocol) (rate(tstorm_otlp_slot_wait_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p95 {{exporter}} {{protocol}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "OTLP responses and retries",
+      "description": "Response status by exporter and protocol, plus repeat attempts.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tstorm-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (exporter, protocol, code) (rate(tstorm_otlp_responses_total[$__rate_interval]))",
+          "legendFormat": "{{exporter}} {{protocol}} {{code}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (exporter, protocol) (rate(tstorm_otlp_retries_total[$__rate_interval]))",
+          "legendFormat": "retries {{exporter}} {{protocol}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "OTLP in flight and failures",
+      "description": "Concurrent exchanges, timeouts and local slot failures.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tstorm-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 52,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (exporter, protocol) (tstorm_otlp_in_flight)",
+          "legendFormat": "in flight {{exporter}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (exporter, protocol) (rate(tstorm_otlp_timeouts_total[$__rate_interval]))",
+          "legendFormat": "timeouts/s {{exporter}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (exporter, protocol) (rate(tstorm_otlp_slot_failures_total[$__rate_interval]))",
+          "legendFormat": "slot failures/s {{exporter}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Trace storage intake",
+      "description": "Tempo received trace rate and VictoriaTraces OTLP request rate. Units are shown per series.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tstorm-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(tempo_distributor_traces_per_batch_sum{job=\"storage\"}[$__rate_interval]))",
+          "legendFormat": "Tempo traces/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(vt_http_requests_total{job=\"storage\",path=\"/insert/opentelemetry/v1/traces\"}[$__rate_interval]))",
+          "legendFormat": "VictoriaTraces req/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(vt_http_errors_total{job=\"storage\",path=\"/insert/opentelemetry/v1/traces\"}[$__rate_interval]))",
+          "legendFormat": "VictoriaTraces errors/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Storage process CPU",
+      "description": "CPU seconds per second by monitored storage instance.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tstorm-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 60,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores",
+          "color": {
+            "mode": "palette-classic",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(process_cpu_seconds_total{job=\"storage\"}[$__rate_interval])",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Storage process memory",
+      "description": "Resident memory by monitored storage instance.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "tstorm-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 68,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "palette-classic",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_resident_memory_bytes{job=\"storage\"}",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "tstorm-prometheus"
+          }
+        }
+      ],
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     }
   ]
 }

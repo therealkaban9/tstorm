@@ -1,0 +1,14 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: tstorm-traces
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tstorm
+      app.kubernetes.io/component: trace-load
+  podMetricsEndpoints:
+    - port: admin
+      path: /metrics
+      interval: 5s
+      scrapeTimeout: 3s
