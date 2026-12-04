@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"tstorm/internal/config"
+	"tstorm/internal/localrun"
 	"tstorm/internal/observability"
 )
 
@@ -57,6 +58,47 @@ func withRunServices(cmd *cobra.Command, cfg config.Scenario, run func(*cobra.Co
 	logger := slog.New(handler)
 	logger.Debug("workload started", "pipelines", len(cfg.Pipelines))
 	result, err = run(cmd, cfg)
-	logger.Debug("workload finished", "failed", err != nil)
+	logWorkloadResult(cmd.Context(), logger, result, err)
 	return result, err
+}
+
+// logWorkloadResult emits at most one warning per pipeline and one terminal
+// event. Only counters and fixed messages come from the workload.
+func logWorkloadResult(ctx context.Context, logger *slog.Logger, result any, err error) {
+	switch result := result.(type) {
+	case localrun.Result:
+		logPipelineOutcomes(ctx, logger, "logs", result.Missed+result.Evicted, result.Rejected, result.Unknown)
+	case localrun.MetricsResult:
+		logPipelineOutcomes(ctx, logger, "metrics", result.Missed+result.Evicted, result.Rejected, result.Unknown)
+	case localrun.TraceResult:
+		logPipelineOutcomes(ctx, logger, "traces", result.Missed+result.Evicted, result.Rejected, result.Unknown)
+	case []localrun.PipelineResult:
+		for _, pipeline := range result {
+			switch {
+			case pipeline.Logs != nil:
+				v := pipeline.Logs
+				logPipelineOutcomes(ctx, logger, "logs", v.Missed+v.Evicted, v.Rejected, v.Unknown)
+			case pipeline.Metrics != nil:
+				v := pipeline.Metrics
+				logPipelineOutcomes(ctx, logger, "metrics", v.Missed+v.Evicted, v.Rejected, v.Unknown)
+			case pipeline.Traces != nil:
+				v := pipeline.Traces
+				logPipelineOutcomes(ctx, logger, "traces", v.Missed+v.Evicted, v.Rejected, v.Unknown)
+			}
+		}
+	}
+	switch {
+	case err == nil:
+		logger.DebugContext(ctx, "workload finished")
+	case errors.Is(err, context.Canceled):
+		logger.DebugContext(ctx, "workload canceled")
+	default:
+		logger.ErrorContext(ctx, "workload failed")
+	}
+}
+
+func logPipelineOutcomes(ctx context.Context, logger *slog.Logger, signal string, dropped, rejected, unknown uint64) {
+	if dropped > 0 || rejected > 0 || unknown > 0 {
+		logger.WarnContext(ctx, "pipeline delivery incomplete", "signal", signal, "dropped", dropped, "rejected", rejected, "unknown", unknown)
+	}
 }
