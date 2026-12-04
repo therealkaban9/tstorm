@@ -51,7 +51,7 @@ YAML anchors поддерживаются в пределах лимитов з�
 
 Пример использует `discard`. Чтобы получить NDJSON в stdout, замените тип
 экспортёра в YAML на `stdout`. Для записи в файл задайте `type: file` и `path`.
-Команда `run logs` выполняет один open-loop pipeline с одним экспортёром. Доступные стили выводит `tstorm list log-styles`. Веса
+Команда `run logs` выполняет один pipeline с одним экспортёром. Доступные стили выводит `tstorm list log-styles`. Веса
 задаются в `generators.<name>.styles`. Multiline сохраняется в одном NDJSON-событии.
 Итоговый JSON-отчёт пишется в stderr. Параметр
 `--dry-run` выводит проверенный сценарий без открытия экспортёра.
@@ -246,6 +246,20 @@ message_size: {distribution: lognormal, min_bytes: 128, max_bytes: 4096, mean_by
 `constant` требует равных границ, `uniform` использует обе границы,
 а `lognormal` требует среднее или медиану. Для lognormal эти параметры
 относятся к исходному распределению до округления и применения границ.
+
+## Closed-loop нагрузка для логов
+
+```sh
+./bin/tstorm run logs --config configs/examples/logs-closed-loop.yaml
+```
+
+`scheduler.mode: closed_loop` запускает один batch на воркер и выдаёт
+следующий после завершения отправки предыдущего. Размер задания задаёт
+`batch.max_items`, а `batch.max_bytes` может разделить его на несколько
+запросов. Очередь резервирует место для одного полного задания на воркер.
+Профиль rate в этом режиме не управляет темпом. В отчёте
+`generated_rate` показывает записи/с, а `export_attempt_rate` — попытки
+отправки/с. Пример использует локальную VictoriaLogs.
 
 ## Сетевые сбои в sandbox
 

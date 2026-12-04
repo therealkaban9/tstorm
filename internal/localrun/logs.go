@@ -34,6 +34,7 @@ var messages = [...]string{
 type Result struct {
 	report.Metadata
 	Resources         report.Resources `json:"resources"`
+	SchedulerMode     string           `json:"scheduler_mode"`
 	RateUnit          string           `json:"rate_unit"`
 	TargetRate        *float64         `json:"target_rate,omitempty"`
 	AchievedRate      float64          `json:"achieved_rate"`
@@ -59,6 +60,7 @@ type Result struct {
 }
 
 type localPlan struct {
+	closedLoop    bool
 	styles        logs.Styles
 	severities    logs.Styles
 	messageSizer  logs.MessageSizer
@@ -75,8 +77,8 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 	if err := config.Validate(cfg); err != nil {
 		return localPlan{}, err
 	}
-	if len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != "logs" || cfg.Scheduler.Mode != "open_loop" {
-		return localPlan{}, fmt.Errorf("local logs run requires one logs pipeline and open_loop mode")
+	if len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != "logs" {
+		return localPlan{}, fmt.Errorf("local logs run requires one logs pipeline")
 	}
 	p := cfg.Pipelines[0]
 	if len(p.Exporters) != 1 || p.Fanout != (config.Fanout{}) {
@@ -176,12 +178,17 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 	if p.Workers != nil {
 		workers = *p.Workers
 	}
+	closedLoop := cfg.Scheduler.Mode == "closed_loop"
+	if closedLoop && p.Batch.MaxItems > queueRecords/workers {
+		return localPlan{}, fmt.Errorf("closed-loop queue must reserve one full batch per worker")
+	}
+
 	// The mutable batch can hold at most one overflow record before a flush.
 	if batchBytes > math.MaxInt || batchBytes > ((memoryBudget-int64(queueRecords)*jobReservationBytes)/int64(workers)-int64(size.MaxBytes))/2 {
 		return localPlan{}, fmt.Errorf("worker buffers exceed the configured memory budget")
 	}
 	return localPlan{
-		styles: styles, severities: severities, messageSizer: sizer,
+		closedLoop: closedLoop, styles: styles, severities: severities, messageSizer: sizer,
 		scheduler: scheduler.Settings{
 			Duration: cfg.Runtime.Duration, Resolution: min(cfg.Scheduler.Resolution, p.Batch.FlushInterval),
 			MaxCatchup: min(cfg.Scheduler.MaxCatchupBurst, queueRecords),
@@ -225,7 +232,8 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 	started := time.Now()
 	result.Metadata = report.NewMetadata(cfg.Metadata.Name, cfg.Runtime.Seed, effective, started)
 	result.RateUnit = plan.pipeline.RateUnit
-	if configured := cfg.Profiles[plan.pipeline.Profile]; configured.Type == "constant" {
+	result.SchedulerMode = cfg.Scheduler.Mode
+	if configured := cfg.Profiles[plan.pipeline.Profile]; !plan.closedLoop && configured.Type == "constant" {
 		result.TargetRate = &configured.Rate
 	}
 	result.Resources.Observe()
@@ -287,6 +295,11 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 	monitor := observability.FromContext(ctx, plan.pipeline.Name)
 	monitor.Workers(plan.workers)
 	defer monitor.Workers(0)
+	var completed chan struct{}
+	if plan.closedLoop {
+		completed = make(chan struct{}, plan.workers)
+	}
+
 	var lastEvicted uint64
 	for i := range workers {
 		workers[i] = logWorker{
@@ -312,38 +325,53 @@ func runLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer, budget 
 				return err
 			}
 		}
+		if completed != nil {
+			base := handle
+			handle = func(ctx context.Context, job scheduler.Batch) error {
+				if err := base(ctx, job); err != nil {
+					return err
+				}
+				// A slot cannot be replaced until this completion is consumed.
+				completed <- struct{}{}
+				return nil
+			}
+		}
 		handlers[i] = handle
 	}
 	nextSample := started.Add(cfg.Report.Interval)
 	shutdown, err = engine.RunLifecycle(ctx, queue, handlers, cfg.Runtime.ShutdownTimeout, engine.LifecycleHooks{
 		Schedule: func(ctx context.Context) error {
-			return scheduler.Run(ctx, plan.scheduler, plan.profile, nil,
-				func(ctx context.Context, job scheduler.Batch) (int, error) {
-					admission, err := queue.Push(ctx, job, int64(job.Count)*jobReservationBytes)
-					if admission.Accepted {
-						result.Evicted += uint64(admission.DroppedBytes) / jobReservationBytes
-						return job.Count, err
-					}
-					// The scheduler accounts for dropped incoming work as missed.
-					if plan.pipeline.Queue.Policy != "fail" && errors.Is(err, engine.ErrQueueBudget) {
-						return 0, nil
-					}
-					return 0, err
-				}, func(tick scheduler.Tick) {
-					result.Scheduled += tick.Planned
-					if monitor != nil {
-						items, bytes := queue.Depth()
-						monitor.Schedule(tick.Planned, uint64(tick.Admitted), tick.Missed, result.Evicted-lastEvicted, items, bytes, tick.Lag)
-						lastEvicted = result.Evicted
-					}
-					result.Missed += tick.Missed
-					result.Enqueued += uint64(tick.Admitted)
-					result.SchedulerLagNS = max(result.SchedulerLagNS, tick.Lag.Nanoseconds())
-					if cfg.Report.Enabled && !time.Now().Before(nextSample) {
-						result.Resources.Observe()
-						nextSample = time.Now().Add(cfg.Report.Interval)
-					}
-				})
+			submit := func(ctx context.Context, job scheduler.Batch) (int, error) {
+				admission, err := queue.Push(ctx, job, int64(job.Count)*jobReservationBytes)
+				if admission.Accepted {
+					result.Evicted += uint64(admission.DroppedBytes) / jobReservationBytes
+					return job.Count, err
+				}
+				// The scheduler accounts for dropped incoming work as missed.
+				if plan.pipeline.Queue.Policy != "fail" && errors.Is(err, engine.ErrQueueBudget) {
+					return 0, nil
+				}
+				return 0, err
+			}
+			observe := func(tick scheduler.Tick) {
+				result.Scheduled += tick.Planned
+				if monitor != nil {
+					items, bytes := queue.Depth()
+					monitor.Schedule(tick.Planned, uint64(tick.Admitted), tick.Missed, result.Evicted-lastEvicted, items, bytes, tick.Lag)
+					lastEvicted = result.Evicted
+				}
+				result.Missed += tick.Missed
+				result.Enqueued += uint64(tick.Admitted)
+				result.SchedulerLagNS = max(result.SchedulerLagNS, tick.Lag.Nanoseconds())
+				if cfg.Report.Enabled && !time.Now().Before(nextSample) {
+					result.Resources.Observe()
+					nextSample = time.Now().Add(cfg.Report.Interval)
+				}
+			}
+			if plan.closedLoop {
+				return scheduler.RunClosedLoop(ctx, plan.scheduler.Duration, plan.workers, plan.pipeline.Batch.MaxItems, completed, submit, observe)
+			}
+			return scheduler.Run(ctx, plan.scheduler, plan.profile, nil, submit, observe)
 		},
 		Close: closeSink,
 	})

@@ -31,6 +31,10 @@ func scenarioScopes(cfg config.Scenario, mixed bool) ([]config.Scenario, error) 
 	if len(cfg.Pipelines) > 1 && cfg.Report.Enabled && cfg.Report.Output != "" {
 		return nil, fmt.Errorf("independent pipeline summaries use stderr instead of one shared report file")
 	}
+	if len(cfg.Pipelines) > 1 && cfg.Scheduler.Mode == "closed_loop" {
+		return nil, fmt.Errorf("closed-loop mode requires a standalone logs pipeline")
+	}
+
 	for _, p := range cfg.Pipelines {
 		if len(cfg.Pipelines) > 1 && p.Queue.Policy == "block" {
 			return nil, fmt.Errorf("pipeline %q: shared queue admission requires drop_newest, drop_oldest or fail", p.Name)

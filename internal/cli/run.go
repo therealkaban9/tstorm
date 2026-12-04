@@ -44,6 +44,9 @@ func newRunCommand(f *configFlags, signal, description, unit string, check func(
 				return err
 			}
 			if cmd.Flags().Changed("rate") {
+				if cfg.Scheduler.Mode == "closed_loop" {
+					return fmt.Errorf("--rate requires open_loop mode")
+				}
 				if len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != signal {
 					return fmt.Errorf("--rate requires exactly one %s pipeline", signal)
 				}
