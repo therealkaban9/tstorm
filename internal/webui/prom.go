@@ -54,6 +54,18 @@ func (a *app) query(ctx context.Context, expr string, now time.Time) ([]series, 
 }
 
 func (a *app) metrics(w http.ResponseWriter, r *http.Request) {
+	if a.local != nil {
+		if entry := a.local.find(r.PathValue("name")); entry != nil {
+			data, err := a.local.metrics(entry)
+			if err != nil {
+				writeError(w, 500, "Could not encode in-process metrics")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(data)
+			return
+		}
+	}
 	pods, ok := a.ownedPods(w, r)
 	if !ok {
 		return

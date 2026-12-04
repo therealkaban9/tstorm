@@ -178,3 +178,20 @@ func transportLabels(entry namedPipeline) string {
 func (p *Pipeline) Delivery() (generated, attempts, accepted, rejected, unknown uint64) {
 	return p.generated.Load(), p.attempts.Load(), p.accepted.Load(), p.rejected.Load(), p.unknown.Load()
 }
+
+// Traffic returns cumulative load counters aggregated by signal.
+func (r *Registry) Traffic() map[string]Traffic {
+	out := make(map[string]Traffic, 3)
+	for _, entry := range r.pipelines {
+		p := entry.data
+		sample := out[entry.signal]
+		sample.Scheduled += p.planned.Load()
+		sample.Generated += p.generated.Load()
+		sample.Dropped += p.missed.Load() + p.evicted.Load()
+		out[entry.signal] = sample
+	}
+	return out
+}
+
+// Traffic contains scheduled, generated, and dropped items in the signal's rate unit.
+type Traffic struct{ Scheduled, Generated, Dropped uint64 }

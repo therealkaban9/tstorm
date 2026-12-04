@@ -13,16 +13,20 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount/"
 const managedLabel = "tstorm.io/ui"
+const runLabel = "tstorm.io/run"
+const zoneLabel = "tstorm.io/zone"
 
 type kube struct {
 	client                            *http.Client
 	base, namespace, tokenFile, image string
+	zones                             []string
 	nodeWorkload                      string
 }
 
@@ -55,6 +59,8 @@ type run struct {
 	Scenario string    `json:"scenario"`
 	Status   string    `json:"status"`
 	Created  time.Time `json:"created"`
+	Mode     string    `json:"mode"`
+	Jobs     []string  `json:"jobs,omitempty"`
 }
 
 func (j job) summary() run {
@@ -72,7 +78,7 @@ func (j job) summary() run {
 			}
 		}
 	}
-	return run{j.Metadata.Name, j.Metadata.Labels["tstorm.io/scenario"], state, j.Metadata.Created}
+	return run{Name: j.Metadata.Name, Scenario: j.Metadata.Labels["tstorm.io/scenario"], Status: state, Created: j.Metadata.Created, Mode: "kubernetes"}
 }
 
 func inCluster(image string) (*kube, error) {
@@ -103,6 +109,12 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 func (k *kube) jobsPath() string { return "/apis/batch/v1/namespaces/" + k.namespace + "/jobs" }
 func (k *kube) podsPath() string { return "/api/v1/namespaces/" + k.namespace + "/pods" }
 
+type kubeStatusError int
+
+func (e kubeStatusError) Error() string {
+	return fmt.Sprintf("unexpected Kubernetes API response HTTP %d", e)
+}
+
 func (k *kube) request(ctx context.Context, method, path string, body []byte, max int64) ([]byte, error) {
 	token, err := os.ReadFile(k.tokenFile)
 	if err != nil {
@@ -122,13 +134,13 @@ func (k *kube) request(ctx context.Context, method, path string, body []byte, ma
 	}
 	defer func() { _ = resp.Body.Close() }() // Response read errors are handled below.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("unexpected Kubernetes API response HTTP %d", resp.StatusCode)
+		return nil, kubeStatusError(resp.StatusCode)
 	}
 	return boundedRead(resp.Body, max)
 }
 
-func (k *kube) list(ctx context.Context) ([]run, error) {
-	q := url.Values{"labelSelector": {managedLabel + "=true"}, "limit": {"100"}}
+func (k *kube) jobs(ctx context.Context, selector string) ([]job, error) {
+	q := url.Values{"labelSelector": {selector}, "limit": {"100"}}
 	data, err := k.request(ctx, "GET", k.jobsPath()+"?"+q.Encode(), nil, 8<<20)
 	if err != nil {
 		return nil, err
@@ -139,15 +151,46 @@ func (k *kube) list(ctx context.Context) ([]run, error) {
 	if err := json.Unmarshal(data, &list); err != nil {
 		return nil, err
 	}
-	runs := make([]run, 0, len(list.Items))
-	for _, j := range list.Items {
-		runs = append(runs, j.summary())
+	return list.Items, nil
+}
+
+func (k *kube) list(ctx context.Context) ([]run, error) {
+	jobs, err := k.jobs(ctx, managedLabel+"=true")
+	if err != nil {
+		return nil, err
 	}
-	sort.Slice(runs, func(i, j int) bool { return runs[i].Created.After(runs[j].Created) })
+	runs := make([]run, 0, len(jobs))
+	groups := map[string][]job{}
+	for _, j := range jobs {
+		if name := j.Metadata.Labels[runLabel]; validZonalRun(name) {
+			groups[name] = append(groups[name], j)
+		} else {
+			runs = append(runs, j.summary())
+		}
+	}
+	for name, group := range groups {
+		runs = append(runs, summarizeZonalRun(name, group))
+	}
 	return runs, nil
 }
 
 func (k *kube) ownedPods(ctx context.Context, name string) ([]string, error) {
+	if validZonalRun(name) {
+		jobs, err := k.jobs(ctx, managedLabel+"=true,"+runLabel+"="+name)
+		if err != nil {
+			return nil, err
+		}
+		owners := make(map[string]bool, len(jobs))
+		for _, j := range jobs {
+			if j.Metadata.Labels[managedLabel] == "true" && j.Metadata.Labels[runLabel] == name && j.Metadata.UID != "" {
+				owners[j.Metadata.UID] = true
+			}
+		}
+		if len(owners) == 0 {
+			return nil, fmt.Errorf("zonal run is unavailable")
+		}
+		return k.podsFor(ctx, runLabel+"="+name, owners)
+	}
 	data, err := k.request(ctx, "GET", k.jobsPath()+"/"+name, nil, 1<<20)
 	if err != nil {
 		return nil, err
@@ -159,8 +202,12 @@ func (k *kube) ownedPods(ctx context.Context, name string) ([]string, error) {
 	if j.Metadata.Labels[managedLabel] != "true" || j.Metadata.UID == "" {
 		return nil, fmt.Errorf("not a UI-managed run")
 	}
-	q := url.Values{"labelSelector": {"batch.kubernetes.io/job-name=" + name}}
-	data, err = k.request(ctx, "GET", k.podsPath()+"?"+q.Encode(), nil, 4<<20)
+	return k.podsFor(ctx, "batch.kubernetes.io/job-name="+name, map[string]bool{j.Metadata.UID: true})
+}
+
+func (k *kube) podsFor(ctx context.Context, selector string, owners map[string]bool) ([]string, error) {
+	q := url.Values{"labelSelector": {selector}}
+	data, err := k.request(ctx, "GET", k.podsPath()+"?"+q.Encode(), nil, 4<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +222,7 @@ func (k *kube) ownedPods(ctx context.Context, name string) ([]string, error) {
 	names := make([]string, 0, len(pods.Items))
 	for _, p := range pods.Items {
 		for _, owner := range p.Metadata.Owners {
-			if owner.Kind == "Job" && owner.UID == j.Metadata.UID && resourceName.MatchString(p.Metadata.Name) {
+			if owner.Kind == "Job" && owners[owner.UID] && resourceName.MatchString(p.Metadata.Name) {
 				names = append(names, p.Metadata.Name)
 				break
 			}
@@ -191,7 +238,21 @@ func (k *kube) logs(ctx context.Context, pod string) ([]byte, error) {
 }
 
 func (k *kube) launch(ctx context.Context, name string, scenario []byte, replicas, deadline int) (run, error) {
+	return k.createJob(ctx, name, scenario, replicas, deadline, placement{})
+}
+
+func (k *kube) createJob(ctx context.Context, name string, scenario []byte, replicas, deadline int, place placement) (run, error) {
 	labels := map[string]string{managedLabel: "true", "tstorm.io/scenario": name}
+	meta := map[string]any{"generateName": "tstorm-ui-", "labels": labels}
+	var runID any = map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.labels['batch.kubernetes.io/job-name']"}}
+	runIDKey := "valueFrom"
+	if place.zone != "" {
+		delete(meta, "generateName")
+		meta["name"] = place.name
+		labels[runLabel], labels[zoneLabel] = place.run, place.zone
+		labels[zoneCountLabel] = strconv.Itoa(place.total)
+		runIDKey, runID = "value", place.run
+	}
 	podSpec := map[string]any{
 		"restartPolicy": "Never", "serviceAccountName": "tstorm-runner", "automountServiceAccountToken": false, "terminationGracePeriodSeconds": 30,
 		"securityContext": map[string]any{"runAsNonRoot": true, "runAsUser": 65532, "seccompProfile": map[string]any{"type": "RuntimeDefault"}},
@@ -199,7 +260,7 @@ func (k *kube) launch(ctx context.Context, name string, scenario []byte, replica
 			"args": []string{"run", "scenario", "--no-banner", "--log-format", "json"},
 			"env": []any{
 				map[string]string{"name": "TSTORM_CONFIG_BASE64", "value": base64.StdEncoding.EncodeToString(scenario)},
-				map[string]any{"name": "TSTORM_TRACE_RUN_ID", "valueFrom": map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.labels['batch.kubernetes.io/job-name']"}}},
+				map[string]any{"name": "TSTORM_TRACE_RUN_ID", runIDKey: runID},
 				map[string]any{"name": "TSTORM_TRACE_INSTANCE", "valueFrom": map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.uid"}}},
 			},
 			"ports":           []any{map[string]any{"name": "metrics", "containerPort": 9090}},
@@ -207,15 +268,22 @@ func (k *kube) launch(ctx context.Context, name string, scenario []byte, replica
 			"securityContext": map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []string{"ALL"}}},
 		}},
 	}
-	if k.nodeWorkload != "" {
-		podSpec["nodeSelector"] = map[string]string{"workload": k.nodeWorkload}
-		podSpec["tolerations"] = []map[string]string{{
-			"key": "workload", "operator": "Equal", "value": k.nodeWorkload, "effect": "NoSchedule",
-		}}
+	if place.zone != "" || k.nodeWorkload != "" {
+		selectors := make(map[string]string, 2)
+		if place.zone != "" {
+			selectors["topology.kubernetes.io/zone"] = place.zone
+		}
+		if k.nodeWorkload != "" {
+			selectors["workload"] = k.nodeWorkload
+			podSpec["tolerations"] = []map[string]string{{
+				"key": "workload", "operator": "Equal", "value": k.nodeWorkload, "effect": "NoSchedule",
+			}}
+		}
+		podSpec["nodeSelector"] = selectors
 	}
 	body, err := json.Marshal(map[string]any{
 		"apiVersion": "batch/v1", "kind": "Job",
-		"metadata": map[string]any{"generateName": "tstorm-ui-", "labels": labels},
+		"metadata": meta,
 		"spec": map[string]any{"parallelism": replicas, "completions": replicas, "backoffLimit": 0, "ttlSecondsAfterFinished": 3600, "activeDeadlineSeconds": deadline,
 			"template": map[string]any{"metadata": map[string]any{"labels": labels}, "spec": podSpec},
 		},

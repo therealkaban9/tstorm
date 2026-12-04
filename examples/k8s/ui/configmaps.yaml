@@ -5,6 +5,7 @@ metadata:
   namespace: tstorm-load
 data:
   allowed-endpoints: ""
+  zones: ""
 ---
 apiVersion: v1
 kind: ConfigMap

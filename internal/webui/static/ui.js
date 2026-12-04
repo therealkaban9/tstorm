@@ -5,7 +5,9 @@ let token = '';
 let runName = '';
 let selection = 0;
 let loading = false;
-let kubernetes = false;
+let modes = [];
+let zones = [];
+let connected = false;
 let metrics = {};
 
 async function api(path, body) {
@@ -31,21 +33,32 @@ function options(id, values) {
 
 async function connect() {
   selection++;
-  kubernetes = false;
+  modes = [];
+  zones = [];
+  connected = false;
+  $('mode').hidden = $('mode-label').hidden = true;
   $('validate').disabled = $('launch').disabled = true;
   runName = '';
   $('selected').textContent = 'Select a run';
+  $('jobs').hidden = true;
   $('logs').textContent = '';
   $('runs').replaceChildren();
   options('pods', []);
   metrics = {};
   charts();
   try {
-    ({kubernetes} = await api('info'));
+    const info = await api('info');
+    zones = info.zones || [];
+    if (info.kubernetes) modes.push(new Option('Kubernetes', 'kubernetes'));
+    if (info.local) modes.push(new Option('This process', 'local'));
+    $('mode').replaceChildren(...modes);
+    $('mode').hidden = $('mode-label').hidden = modes.length < 2;
+    updateLaunchLabel();
     options('presets', await api('scenarios'));
     if (!$('scenario').value && $('presets').value) await loadScenario();
     $('validate').disabled = false;
-    $('launch').disabled = !kubernetes;
+    $('launch').disabled = !modes.length;
+    connected = true;
     status('validation', '');
     await refreshRuns();
   } catch (error) { status('validation', error.message, true); }
@@ -58,25 +71,33 @@ async function loadScenario() {
   } catch (error) { status('validation', error.message, true); }
 }
 
+function updateLaunchLabel() {
+  $('launch').textContent = $('mode').value === 'local' ? 'Run in process' :
+    zones.length ? 'Launch in ' + zones.length + (zones.length === 1 ? ' zone' : ' zones') : 'Launch Job';
+  $('launch').title = $('mode').value === 'kubernetes' ? zones.join(', ') : '';
+}
+
 async function submit(launch) {
   $('validate').disabled = $('launch').disabled = true;
   try {
-    const value = await api(launch ? 'runs' : 'validate', $('scenario').value);
+    const path = (launch ? 'runs' : 'validate') + '?mode=' + ($('mode').value || 'preview');
+    const value = await api(path, $('scenario').value);
     status('validation', launch ? 'Created ' + value.name : 'Valid scenario: ' + value.name);
     if (launch) {
-      await selectRun(value.name);
+      await selectRun(value);
       await refreshRuns();
     }
   } catch (error) { status('validation', error.message, true); }
   finally {
     $('validate').disabled = false;
-    $('launch').disabled = !kubernetes;
+    $('launch').disabled = !modes.length;
   }
 }
 
 async function refreshRuns() {
-  if (!kubernetes) {
-    status('run-status', 'Kubernetes mode is required to launch runs.');
+  if (!connected) return;
+  if (!modes.length) {
+    status('run-status', 'Enable an execution mode to launch runs.');
     return;
   }
   try {
@@ -87,7 +108,7 @@ async function refreshRuns() {
       button.textContent = run.name;
       button.title = run.scenario;
       if (run.name === runName) button.setAttribute('aria-current','true');
-      button.onclick = async () => { await selectRun(run.name); await refreshRuns(); };
+      button.onclick = async () => { await selectRun(run); await refreshRuns(); };
       row.insertCell().append(button);
       const badge = document.createElement('span');
       badge.className = 'badge';
@@ -96,14 +117,19 @@ async function refreshRuns() {
       row.insertCell().textContent = new Date(run.created).toLocaleString();
       return row;
     }));
-    status('run-status', runs.length ? '' : 'No Kubernetes runs.');
+    status('run-status', runs.length ? '' : 'No runs yet.');
   } catch (error) { status('run-status', error.message, true); }
 }
 
-async function selectRun(name) {
-  runName = name;
+async function selectRun(run) {
+  runName = run.name;
   selection++;
-  $('selected').textContent = name;
+  $('selected').textContent = run.name;
+  $('jobs').textContent = (run.jobs || []).join(' · ');
+  $('jobs').hidden = !run.jobs?.length;
+  $('cpu-unit').textContent = run.mode === 'local' ? 'Go estimate, cores' : 'cores';
+  $('memory-unit').textContent = run.mode === 'local' ? 'Go runtime, MiB' : 'MiB';
+  status('metrics-status', '');
   $('logs').textContent = '';
   options('pods', []);
   metrics = {};
@@ -131,13 +157,13 @@ async function refreshDetails() {
     const previous = $('pods').value;
     options('pods', pods);
     if (pods.includes(previous)) $('pods').value = previous;
-    if (!pods.length) $('logs').textContent = 'Waiting for a pod.';
+    if (!pods.length) $('logs').textContent = 'Waiting for a log source.';
     await Promise.all([loadLogs(ticket), (async () => {
       const value = await api(path + '/metrics');
       if (ticket !== selection) return;
       metrics = value;
       charts();
-      status('metrics-status', Object.values(metrics).some(rows => rows?.some(row => row.values.length)) ? '' : 'Waiting for Prometheus samples.');
+      status('metrics-status', Object.values(metrics).some(rows => rows?.some(row => row.values.length)) ? '' : 'Waiting for metric samples.');
     })()]);
   } catch (error) { if (ticket === selection) status('metrics-status', error.message, true); }
 }
@@ -180,7 +206,8 @@ function charts() {
       for (const [t,v] of group.points) {
         if (!Number.isFinite(v)) { previous=0; continue; }
         const x=left+(right-left)*(t-min)/Math.max(1,max-min), y=bottom-(bottom-10)*v/top;
-        if (previous && t-previous<=30) ctx.lineTo(x,y); else ctx.moveTo(x,y);
+        if (previous && t-previous<=30) ctx.lineTo(x,y);
+        else { ctx.moveTo(x-1,y); ctx.lineTo(x+1,y); ctx.moveTo(x,y); }
         previous=t;
       }
       ctx.stroke();
@@ -195,6 +222,7 @@ function charts() {
 
 $('auth').onsubmit = event => { event.preventDefault(); token = $('token').value; void connect(); };
 $('presets').onchange = loadScenario;
+$('mode').onchange = updateLaunchLabel;
 $('validate').onclick = () => submit(false);
 $('launch').onclick = () => submit(true);
 $('refresh').onclick = async () => { await refreshRuns(); await refreshDetails(); };

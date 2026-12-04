@@ -11,3 +11,6 @@ spec:
     - port: metrics
       path: /metrics
       interval: 5s
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_tstorm_io_zone]
+          targetLabel: zone

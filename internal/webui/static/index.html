@@ -20,24 +20,26 @@
       <textarea id="scenario" rows="16" spellcheck="false" placeholder="Paste a tstorm/v1 scenario"></textarea>
       <footer>
         <p id="validation" role="status"></p>
+        <label id="mode-label" for="mode" hidden>Run in</label>
+        <select id="mode" hidden></select>
         <button id="validate" disabled>Validate</button>
-        <button id="launch" class="primary" disabled>Launch Job</button>
+        <button id="launch" class="primary" disabled>Launch</button>
       </footer>
     </section>
     <section class="panel history">
       <header><h2>Runs</h2><button id="refresh">Refresh</button></header>
-      <div class="scroll"><table><thead><tr><th>Job</th><th>Status</th><th>Created</th></tr></thead><tbody id="runs"></tbody></table></div>
+      <div class="scroll"><table><thead><tr><th>Run</th><th>Status</th><th>Created</th></tr></thead><tbody id="runs"></tbody></table></div>
       <p class="muted" id="run-status" role="status"></p>
     </section>
     <section class="panel telemetry">
-      <header><div><h2>Run details</h2><span class="muted" id="selected">Select a run</span></div></header>
+      <header><div><h2>Run details</h2><span class="muted" id="selected">Select a run</span><p class="muted" id="jobs" hidden></p></div></header>
       <div class="charts">
         <article><h3>Load <span><label for="signal">Signal</label> <select id="signal"></select></span></h3><canvas id="traffic" role="img" aria-label="Scheduled, generated, and dropped load"></canvas><div class="legend"><span>Generated</span><span>Scheduled</span><span>Dropped</span></div></article>
-        <article><h3>CPU <span>cores</span></h3><canvas id="cpu" role="img" aria-label="Generator CPU usage"></canvas></article>
-        <article><h3>Memory <span>MiB</span></h3><canvas id="memory" role="img" aria-label="Generator working set memory"></canvas></article>
+        <article><h3>CPU <span id="cpu-unit">cores</span></h3><canvas id="cpu" role="img" aria-label="CPU usage"></canvas></article>
+        <article><h3>Memory <span id="memory-unit">MiB</span></h3><canvas id="memory" role="img" aria-label="Memory usage"></canvas></article>
       </div>
       <p class="muted detail-status" id="metrics-status" role="status"></p>
-      <header class="log-bar"><h3>Pod logs</h3><label for="pods">Pod</label><select id="pods"></select></header>
+      <header class="log-bar"><h3>Logs</h3><label for="pods">Source</label><select id="pods"></select></header>
       <pre id="logs" tabindex="0"></pre>
     </section>
   </main>

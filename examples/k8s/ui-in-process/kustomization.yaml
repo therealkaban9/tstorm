@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../ui
+patches:
+  - target:
+      kind: Deployment
+      name: tstorm-ui
+    path: deployment-patch.yaml
+  - patch: |
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: tstorm-ui
+        namespace: tstorm-load
+  - patch: |
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata:
+        name: tstorm-ui
+        namespace: tstorm-load
+  - patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: tstorm-runner
+        namespace: tstorm-load

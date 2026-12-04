@@ -16,7 +16,7 @@ const maxScenario = 48 << 10
 
 var resourceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-func prepareScenario(data []byte, allowed map[string]bool) (config.Scenario, []byte, error) {
+func prepareScenario(data []byte, allowed map[string]bool, local bool, zoneCount int) (config.Scenario, []byte, error) {
 	cfg, err := config.Load(bytes.NewReader(data), func(string) (string, bool) { return "", false }, config.Overrides{})
 	if err != nil {
 		return cfg, nil, err
@@ -27,6 +27,22 @@ func prepareScenario(data []byte, allowed map[string]bool) (config.Scenario, []b
 	}
 	if cfg.Runtime.TraceReplicas > 1 && (len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != "traces") {
 		return cfg, nil, fmt.Errorf("multiple replicas require a single trace pipeline")
+	}
+	if local && cfg.Runtime.TraceReplicas > 1 {
+		cfg.Runtime.TraceReplicas = 1
+	}
+	if zoneCount > 0 {
+		if len(cfg.Pipelines) != 1 || cfg.Pipelines[0].Signal != "traces" {
+			return cfg, nil, fmt.Errorf("zonal runs require a single trace pipeline")
+		}
+		if cfg.Runtime.TraceReplicas > 1 && cfg.Runtime.TraceReplicas != zoneCount {
+			return cfg, nil, fmt.Errorf("trace_replicas must match the configured zone count (%d) or be omitted", zoneCount)
+		}
+		cfg.Runtime.TraceReplicas = zoneCount
+		if minimum := cfg.Runtime.TraceChecks.MinGeneratedRate; minimum != nil {
+			perZone := *minimum / float64(zoneCount)
+			cfg.Runtime.TraceChecks.MinGeneratedRate = &perZone
+		}
 	}
 	for _, pipeline := range cfg.Pipelines {
 		if pipeline.Workers != nil && *pipeline.Workers > 32 {
@@ -43,14 +59,14 @@ func prepareScenario(data []byte, allowed map[string]bool) (config.Scenario, []b
 				return cfg, nil, fmt.Errorf("exporter requires an approved endpoint without credentials or custom TLS settings")
 			}
 		default:
-			return cfg, nil, fmt.Errorf("unsupported exporter for UI jobs")
+			return cfg, nil, fmt.Errorf("unsupported exporter for UI runs")
 		}
 	}
 	if cfg.Report.Output != "" || cfg.Observability.Pprof.Enabled {
-		return cfg, nil, fmt.Errorf("UI jobs do not support report files or pprof")
+		return cfg, nil, fmt.Errorf("UI runs do not support report files or pprof")
 	}
-	cfg.Observability.Metrics = config.Server{Enabled: true, Listen: "0.0.0.0:9090", Path: "/metrics"}
-	cfg.Observability.Health = config.Server{Enabled: true}
+	cfg.Observability.Metrics = config.Server{Enabled: !local, Listen: "0.0.0.0:9090", Path: "/metrics"}
+	cfg.Observability.Health = config.Server{Enabled: !local}
 	cfg.Observability.Logging.Format = "json"
 	cfg.Runtime.TraceNamespace = ""
 	cfg.Runtime.Limits.MemorySoftLimit = "384MiB"

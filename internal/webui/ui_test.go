@@ -99,7 +99,7 @@ func TestWorkbenchLaunchLogsAndMetrics(t *testing.T) {
 			}
 			return response(`{"status":"success","data":{"result":[{"metric":{},"values":[[1,"2"]]}]}}`), nil
 		})}}
-	handler := a.handler()
+	handler := a.handler(t.Context())
 	request := func(method, path, body, token string, want int) string {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -142,10 +142,10 @@ func TestWorkbenchRejectsUnapprovedExporters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := prepareScenario(source, nil); err == nil {
+	if _, _, err := prepareScenario(source, nil, false, 0); err == nil {
 		t.Fatal("unapproved endpoint accepted")
 	}
-	if _, _, err := prepareScenario(source, map[string]bool{"http://127.0.0.1:14318/v1/traces": true}); err != nil {
+	if _, _, err := prepareScenario(source, map[string]bool{"http://127.0.0.1:14318/v1/traces": true}, false, 0); err != nil {
 		t.Fatal(err)
 	}
 }

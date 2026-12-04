@@ -1,0 +1,32 @@
+- op: add
+  path: /spec/strategy
+  value:
+    type: Recreate
+- op: add
+  path: /spec/template/spec/automountServiceAccountToken
+  value: false
+- op: replace
+  path: /spec/template/spec/containers/0/args
+  value: [serve, ui, --listen, 0.0.0.0:8080, --local, --scenarios, /scenarios]
+- op: replace
+  path: /spec/template/spec/containers/0/env
+  value:
+    - name: TSTORM_UI_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: tstorm-ui
+          key: token
+    - name: TSTORM_UI_ALLOWED_ENDPOINTS
+      valueFrom:
+        configMapKeyRef:
+          name: tstorm-ui-settings
+          key: allowed-endpoints
+- op: replace
+  path: /spec/template/spec/containers/0/resources
+  value:
+    requests:
+      cpu: 250m
+      memory: 128Mi
+    limits:
+      cpu: "2"
+      memory: 512Mi

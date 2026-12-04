@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -24,14 +26,16 @@ var assets embed.FS
 
 type Options struct {
 	Listen, Scenarios, Token, Image, Prometheus, PrometheusToken string
-	Kubernetes                                                   bool
-	NodeWorkload                                                 string
+	Kubernetes, Local                                            bool
+	Zones, NodeWorkload                                          string
 	AllowedEndpoints                                             []string
+	Logs                                                         io.Writer
 }
 
 type app struct {
 	options Options
 	kube    *kube
+	local   *localRunner
 	prom    *http.Client
 	allowed map[string]bool
 }
@@ -41,8 +45,15 @@ func Serve(ctx context.Context, options Options) error {
 	if err != nil {
 		return fmt.Errorf("invalid UI listen address: %w", err)
 	}
-	if options.Token == "" && (options.Kubernetes || (host != "localhost" && !net.ParseIP(host).IsLoopback())) {
-		return fmt.Errorf("a UI token is required outside loopback preview mode")
+	if options.Token == "" && (options.Kubernetes || !isLoopback(host)) {
+		return fmt.Errorf("a UI token is required for Kubernetes mode or a non-loopback listen address")
+	}
+	zones, err := parseZones(options.Zones)
+	if err != nil {
+		return err
+	}
+	if len(zones) > 0 && !options.Kubernetes {
+		return fmt.Errorf("zones require Kubernetes mode")
 	}
 	if options.NodeWorkload != "" && (!options.Kubernetes || !resourceName.MatchString(options.NodeWorkload)) {
 		return fmt.Errorf("node-workload requires Kubernetes mode and a DNS label")
@@ -62,41 +73,66 @@ func Serve(ctx context.Context, options Options) error {
 		if err != nil {
 			return err
 		}
+		a.kube.zones = zones
 		a.kube.nodeWorkload = options.NodeWorkload
+	}
+	if options.Local {
+		a.local = &localRunner{logs: options.Logs}
 	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", options.Listen)
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: a.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
+	runCtx, stopRuns := context.WithCancel(ctx)
+	defer stopRuns()
+	server := &http.Server{Handler: a.handler(runCtx), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 30 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
 	select {
-	case err := <-done:
-		return err
+	case err = <-done:
 	case <-ctx.Done():
+		stopRuns()
 		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := server.Shutdown(shutdown); err != nil {
-			return errors.Join(err, server.Close())
+		err = server.Shutdown(shutdown)
+		if err != nil {
+			err = errors.Join(err, server.Close())
 		}
-		return ctx.Err()
+		err = errors.Join(ctx.Err(), err)
 	}
+	stopRuns()
+	if a.local != nil {
+		drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), 22*time.Second)
+		defer cancel()
+		err = errors.Join(err, a.local.wait(drain))
+	}
+	return err
 }
 
-func (a *app) handler() http.Handler {
+func isLoopback(host string) bool { return host == "localhost" || net.ParseIP(host).IsLoopback() }
+
+func (a *app) handler(runCtx context.Context) http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(assets, "static")
 	mux.Handle("GET /", http.FileServer(http.FS(static)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.Handle("GET /favicon.ico", http.RedirectHandler("/favicon.png", http.StatusTemporaryRedirect))
 	mux.HandleFunc("GET /api/info", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"kubernetes": a.kube != nil})
+		info := struct {
+			Kubernetes bool     `json:"kubernetes"`
+			Local      bool     `json:"local"`
+			Zones      []string `json:"zones,omitempty"`
+		}{Kubernetes: a.kube != nil, Local: a.local != nil}
+		if a.kube != nil {
+			info.Zones = a.kube.zones
+		}
+		writeJSON(w, http.StatusOK, info)
 	})
 	mux.HandleFunc("GET /api/scenarios", a.scenarios)
 	mux.HandleFunc("GET /api/scenarios/{name}", a.scenario)
-	mux.HandleFunc("POST /api/validate", a.submit)
-	mux.HandleFunc("POST /api/runs", a.submit)
+	submit := func(w http.ResponseWriter, r *http.Request) { a.submit(runCtx, w, r) }
+	mux.HandleFunc("POST /api/validate", submit)
+	mux.HandleFunc("POST /api/runs", submit)
 	mux.HandleFunc("GET /api/runs", a.runs)
 	mux.HandleFunc("GET /api/runs/{name}/pods", a.pods)
 	mux.HandleFunc("GET /api/runs/{name}/logs/{pod}", a.logs)
@@ -105,6 +141,17 @@ func (a *app) handler() http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
+		if a.local != nil && a.options.Token == "" {
+			host, _, err := net.SplitHostPort(r.Host)
+			if err != nil {
+				host = strings.Trim(r.Host, "[]")
+			}
+			origin := r.Header.Get("Origin")
+			if !isLoopback(host) || r.Header.Get("Sec-Fetch-Site") == "cross-site" || (origin != "" && origin != "http://"+r.Host) {
+				writeError(w, 403, "Loopback workbench requires a local request")
+				return
+			}
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") && a.options.Token != "" &&
 			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+a.options.Token)) != 1 {
 			writeError(w, 401, "UI token required")
@@ -176,13 +223,46 @@ func (a *app) scenario(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-func (a *app) submit(w http.ResponseWriter, r *http.Request) {
+func (a *app) submit(runCtx context.Context, w http.ResponseWriter, r *http.Request) {
+	mode := r.URL.Query().Get("mode")
+	if mode == "" {
+		switch {
+		case a.kube != nil:
+			mode = "kubernetes"
+		case a.local != nil:
+			mode = "local"
+		default:
+			mode = "preview"
+		}
+	}
+	zones := 0
+	switch mode {
+	case "local":
+		if a.local == nil {
+			writeError(w, 400, "In-process mode is disabled")
+			return
+		}
+	case "kubernetes":
+		if a.kube == nil {
+			writeError(w, 400, "Kubernetes mode is disabled")
+			return
+		}
+		zones = len(a.kube.zones)
+	case "preview":
+		if r.URL.Path != "/api/validate" {
+			writeError(w, 503, "Launch requires Kubernetes or in-process mode")
+			return
+		}
+	default:
+		writeError(w, 400, "Unknown execution mode")
+		return
+	}
 	data, err := boundedRead(r.Body, maxScenario)
 	if err != nil {
 		writeError(w, 413, "Scenario exceeds 48 KiB")
 		return
 	}
-	cfg, packed, err := prepareScenario(data, a.allowed)
+	cfg, packed, err := prepareScenario(data, a.allowed, mode == "local", zones)
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
@@ -196,11 +276,25 @@ func (a *app) submit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"name": name})
 		return
 	}
-	if a.kube == nil {
-		writeError(w, 503, "Launch requires Kubernetes mode")
+	if mode == "local" {
+		result, err := a.local.launch(runCtx, cfg)
+		switch {
+		case errors.Is(err, errLocalBusy):
+			writeError(w, 409, err.Error())
+		case err != nil:
+			writeError(w, 503, "In-process launcher is shutting down")
+		default:
+			writeJSON(w, 201, result)
+		}
 		return
 	}
-	result, err := a.kube.launch(r.Context(), name, packed, max(1, cfg.Runtime.TraceReplicas), int(cfg.Runtime.Duration.Seconds())+60)
+	deadline := int(cfg.Runtime.Duration.Seconds()) + 60
+	var result run
+	if zones > 0 {
+		result, err = a.kube.launchZonal(r.Context(), name, packed, deadline)
+	} else {
+		result, err = a.kube.launch(r.Context(), name, packed, max(1, cfg.Runtime.TraceReplicas), deadline)
+	}
 	if err != nil {
 		writeError(w, 502, "Could not create run: "+err.Error())
 		return
@@ -209,14 +303,24 @@ func (a *app) submit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) runs(w http.ResponseWriter, r *http.Request) {
-	if a.kube == nil {
-		writeJSON(w, 200, []run{})
-		return
+	runs := []run{}
+	if a.kube != nil {
+		var err error
+		runs, err = a.kube.list(r.Context())
+		if err != nil && a.local == nil {
+			writeError(w, 502, "Could not list Kubernetes runs")
+			return
+		}
+		if err != nil {
+			w.Header().Set("X-Tstorm-Kubernetes-Unavailable", "true")
+		}
 	}
-	runs, err := a.kube.list(r.Context())
-	if err != nil {
-		writeError(w, 502, "Could not list Kubernetes runs")
-		return
+	if a.local != nil {
+		runs = append(runs, a.local.list()...)
+	}
+	sort.Slice(runs, func(i, j int) bool { return runs[i].Created.After(runs[j].Created) })
+	if runs == nil {
+		runs = []run{}
 	}
 	writeJSON(w, 200, runs)
 }
@@ -235,12 +339,27 @@ func (a *app) ownedPods(w http.ResponseWriter, r *http.Request) ([]string, bool)
 }
 
 func (a *app) pods(w http.ResponseWriter, r *http.Request) {
+	if a.local != nil && a.local.find(r.PathValue("name")) != nil {
+		writeJSON(w, 200, []string{localPod})
+		return
+	}
 	if pods, ok := a.ownedPods(w, r); ok {
 		writeJSON(w, 200, pods)
 	}
 }
 
 func (a *app) logs(w http.ResponseWriter, r *http.Request) {
+	if a.local != nil {
+		if entry := a.local.find(r.PathValue("name")); entry != nil {
+			if r.PathValue("pod") != localPod {
+				writeError(w, 404, "Log source not found")
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = w.Write(entry.logs.read())
+			return
+		}
+	}
 	pods, ok := a.ownedPods(w, r)
 	if !ok {
 		return
