@@ -160,10 +160,14 @@ sandbox-collector-down:
 test-collector:
 	TSTORM_COLLECTOR_URL="$(TSTORM_COLLECTOR_URL)" TSTORM_COLLECTOR_HEALTH="$(TSTORM_COLLECTOR_HEALTH)" TSTORM_VICTORIAMETRICS_URL="$(TSTORM_VICTORIAMETRICS_URL)" TSTORM_VICTORIALOGS_URL="$(TSTORM_VICTORIALOGS_URL)" TSTORM_TEMPO_URL="$(TSTORM_TEMPO_URL)" TSTORM_VICTORIATRACES_URL="$(TSTORM_VICTORIATRACES_URL)" $(GO) test -tags=e2e -count=1 -run=TestCollectorRoutesGeneratedTelemetry ./internal/sandboxtest
 
-.PHONY: sandbox-up sandbox-down sandbox-status sandbox-logs sandbox-reset demo-metrics demo-logs demo-traces demo-mixed
+.PHONY: sandbox-up sandbox-wait sandbox-down sandbox-status sandbox-logs sandbox-reset demo-metrics demo-logs demo-traces demo-mixed
 
 sandbox-up:
 	$(DOCKER) compose --profile core up -d --build
+	@sh deployments/sandbox/wait-ready.sh $(DOCKER)
+
+sandbox-wait:
+	@sh deployments/sandbox/wait-ready.sh $(DOCKER)
 
 sandbox-down:
 	$(DOCKER) compose --profile core --profile loadgen down

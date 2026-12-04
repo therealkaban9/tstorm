@@ -215,6 +215,10 @@ make test-collector
 make sandbox-down
 ```
 
+`make sandbox-up` ждёт готовности локальных endpoints. Повторить проверку
+можно через `make sandbox-wait`. Для медленного запуска увеличьте
+`TSTORM_SANDBOX_READY_TIMEOUT` в секундах.
+
 Grafana доступна на `http://127.0.0.1:3000` в режиме Viewer. Дашборд
 `tstorm sandbox` читает показатели генератора из локального Prometheus.
 Контейнер `tstorm-loadgen` генерирует три сигнала в течение двух минут.
