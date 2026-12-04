@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [prometheus, victoriametrics, tempo, victorialogs, victoriatraces, collector]
+        backend: [prometheus, victoriametrics, tempo, victorialogs, victoriatraces, collector, faults]
     env:
       STORAGE_BACKEND: ${{ matrix.backend }}
     steps:

@@ -69,7 +69,7 @@ services:
     networks: [traces]
 
   victorialogs:
-    profiles: [victorialogs, collector, core]
+    profiles: [victorialogs, collector, core, faults]
     image: victoriametrics/victoria-logs:v1.54.0
     command: ["-storageDataPath=/victoria-logs-data", "-retentionPeriod=1d"]
     ports:
@@ -78,6 +78,19 @@ services:
       - victorialogs-data:/victoria-logs-data
     cpus: 1.0
     mem_limit: 256m
+    networks: [logs]
+
+  toxiproxy:
+    profiles: [faults]
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/etc/toxiproxy.json"]
+    ports:
+      - "127.0.0.1:${TSTORM_TOXIPROXY_API_PORT:-8474}:8474"
+      - "127.0.0.1:${TSTORM_TOXIPROXY_LOGS_PORT:-19428}:19428"
+    volumes:
+      - ./deployments/sandbox/toxiproxy.json:/etc/toxiproxy.json:ro
+    cpus: 0.5
+    mem_limit: 64m
     networks: [logs]
 
   collector:

@@ -1,0 +1,8 @@
+[
+  {
+    "name": "victorialogs",
+    "listen": "0.0.0.0:19428",
+    "upstream": "victorialogs:9428",
+    "enabled": true
+  }
+]

@@ -244,3 +244,16 @@ message_size: {distribution: lognormal, min_bytes: 128, max_bytes: 4096, mean_by
 `constant` требует равных границ, `uniform` использует обе границы,
 а `lognormal` требует среднее или медиану. Для lognormal эти параметры
 относятся к исходному распределению до округления и применения границ.
+
+## Сетевые сбои в sandbox
+
+```sh
+make sandbox-faults-up
+make test-faults
+make sandbox-faults-down
+```
+
+Профиль запускает Toxiproxy перед VictoriaLogs. Тест добавляет задержку
+ответа и TCP reset, проверяет лимит повторов и удаляет созданные правила
+после каждого прогона. Используйте отдельный Compose-проект для параллельных
+прогонов. [Документация Toxiproxy](https://github.com/Shopify/toxiproxy)

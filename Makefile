@@ -203,3 +203,17 @@ sandbox-victoriatraces-down:
 
 test-victoriatraces:
 	TSTORM_VICTORIATRACES_URL="$(TSTORM_VICTORIATRACES_URL)" $(GO) test -tags=e2e -count=1 -run=TestVictoriaTracesStoresGeneratedTraces ./internal/sandboxtest
+
+TSTORM_TOXIPROXY_URL ?= http://127.0.0.1:8474
+TSTORM_TOXIPROXY_LOGS_URL ?= http://127.0.0.1:19428
+
+.PHONY: sandbox-faults-up sandbox-faults-down test-faults
+
+sandbox-faults-up:
+	$(DOCKER) compose --profile faults up -d
+
+sandbox-faults-down:
+	$(DOCKER) compose --profile faults down
+
+test-faults:
+	TSTORM_TOXIPROXY_URL="$(TSTORM_TOXIPROXY_URL)" TSTORM_TOXIPROXY_LOGS_URL="$(TSTORM_TOXIPROXY_LOGS_URL)" $(GO) test -tags=e2e -count=1 -run=TestProxyFailureBoundsRetries ./internal/sandboxtest
