@@ -1,0 +1,37 @@
+apiVersion: tstorm/v1
+kind: Scenario
+metadata: {name: trace-closed-loop}
+runtime:
+  duration: 30s
+  workers: 16
+  shutdown_timeout: 15s
+  trace_namespace: "${TSTORM_TRACE_NAMESPACE}"
+  limits: {memory_soft_limit: 256MiB}
+scheduler: {mode: closed_loop}
+profiles:
+  workload: {type: constant, rate: 0}
+generators:
+  traces:
+    type: synthetic
+    topology: {type: balanced_tree, min_depth: 2, max_depth: 3, min_spans: 4, max_spans: 8, max_children: 3}
+    providers:
+      - {type: http, weight: 3}
+      - {type: grpc, weight: 1}
+exporters:
+  storage: {type: otlp_http, endpoint: "${TSTORM_TRACE_ENDPOINT}"}
+pipelines:
+  - name: traces
+    signal: traces
+    generator: traces
+    profile: workload
+    rate_unit: traces_per_second
+    batch: {max_items: 1, max_bytes: 256KiB, flush_interval: 10ms}
+    queue: {capacity: 4096, max_bytes: 1MiB, policy: drop_newest}
+    exporters: [storage]
+transport:
+  timeout: 3s
+  max_in_flight: 16
+observability:
+  logging: {format: json, level: info}
+  metrics: {enabled: true, listen: "0.0.0.0:9090"}
+  health: {enabled: true}

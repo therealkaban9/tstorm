@@ -8,6 +8,7 @@ Go-генератор синтетических метрик, логов и т�
 - [Матрица протоколов](docs/protocols.md)
 - [Руководство по расширению](docs/extensions.md)
 - [Результаты performance-проверок](docs/performance.md)
+- [Tracing storage: профили, 5 000 трейсов/с и Kubernetes Job](docs/trace-load.md)
 
 ## Локальная сборка
 

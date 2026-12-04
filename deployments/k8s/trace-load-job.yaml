@@ -1,0 +1,58 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: tstorm-traces
+spec:
+  completions: 5
+  parallelism: 5
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tstorm
+        app.kubernetes.io/component: trace-load
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 25
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: tstorm
+          image: tstorm:trace-load
+          imagePullPolicy: IfNotPresent
+          args: [run, traces, --config, /etc/tstorm/scenario.yaml, --log-format, json]
+          env:
+            - name: TSTORM_TRACE_NAMESPACE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.uid}
+            - name: TSTORM_TRACE_ENDPOINT
+              valueFrom:
+                configMapKeyRef: {name: tstorm-traces, key: endpoint}
+          ports:
+            - {name: admin, containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /readyz, port: admin}
+          livenessProbe:
+            httpGet: {path: /healthz, port: admin}
+            failureThreshold: 3
+          resources:
+            requests: {cpu: "1", memory: 256Mi}
+            limits: {cpu: "2", memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/tstorm, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: tstorm-traces
+            items:
+              - {key: scenario.yaml, path: scenario.yaml}
