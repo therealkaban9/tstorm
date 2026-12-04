@@ -1,6 +1,7 @@
 package traces
 
 import (
+	"encoding/binary"
 	"slices"
 
 	common "go.opentelemetry.io/proto/otlp/common/v1"
@@ -35,6 +36,21 @@ func AppendOTLP(dst []*otlp.ResourceSpans, trace Trace) []*otlp.ResourceSpans {
 		if s.Failed {
 			span.Status = &otlp.Status{Code: otlp.Status_STATUS_CODE_ERROR, Message: "synthetic error"}
 		}
+		if s.Events > 0 {
+			step := (span.EndTimeUnixNano - span.StartTimeUnixNano) / uint64(s.Events+1)
+			span.Events = make([]*otlp.Span_Event, s.Events)
+			for i := range span.Events {
+				span.Events[i] = &otlp.Span_Event{
+					Name: "synthetic checkpoint", TimeUnixNano: span.StartTimeUnixNano + uint64(i+1)*step,
+				}
+			}
+		}
+		if s.LinkTraceID != ([16]byte{}) {
+			rootID := make([]byte, 8)
+			binary.BigEndian.PutUint64(rootID, 1)
+			span.Links = []*otlp.Span_Link{{TraceId: slices.Clone(s.LinkTraceID[:]), SpanId: rootID}}
+		}
+
 		scope.Spans = append(scope.Spans, span)
 	}
 	return dst

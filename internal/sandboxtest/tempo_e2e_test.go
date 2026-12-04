@@ -42,6 +42,10 @@ func TestTempoStoresGeneratedTraces(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg.Runtime.Duration = 300 * time.Millisecond
+			generator := cfg.Generators["traces"]
+			generator.Events = config.Attributes{MinCount: 1, MaxCount: 2}
+			generator.Links = config.TraceLinks{Probability: 1}
+			cfg.Generators["traces"] = generator
 			cfg.Runtime.Seed = time.Now().UnixNano()
 			target := config.Exporter{Type: transport.name, Endpoint: os.Getenv(transport.env)}
 			if transport.grpc {
@@ -55,7 +59,7 @@ func TestTempoStoresGeneratedTraces(t *testing.T) {
 			id := fmt.Sprintf("%016x%016x", uint64(cfg.Runtime.Seed), uint64(0))
 			wait(func() bool {
 				body, status, err := fetch("/api/v2/traces/" + id)
-				return err == nil && status == http.StatusOK && bytes.Contains(body, []byte("GET /items")) && bytes.Contains(body, []byte("gateway"))
+				return err == nil && status == http.StatusOK && bytes.Contains(body, []byte("GET /items")) && bytes.Contains(body, []byte("gateway")) && bytes.Contains(body, []byte("synthetic checkpoint"))
 			})
 		})
 	}

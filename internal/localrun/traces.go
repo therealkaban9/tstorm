@@ -75,7 +75,7 @@ func makeTracePlan(cfg config.Scenario) (tracePlan, error) {
 		t = config.Topology{Type: "random_tree", MinDepth: 1, MaxDepth: 3, MinSpans: 1, MaxSpans: 8, MaxChildren: 4}
 	}
 	opts := traces.Options{Seed: uint64(cfg.Runtime.Seed), Topology: t.Type, MinDepth: t.MinDepth, MaxDepth: t.MaxDepth, MinSpans: t.MinSpans, MaxSpans: t.MaxSpans, MaxChildren: t.MaxChildren,
-		Duration: 10 * time.Millisecond, ErrorRate: g.ErrorRate}
+		Duration: 10 * time.Millisecond, ErrorRate: g.ErrorRate, MinEvents: g.Events.MinCount, MaxEvents: g.Events.MaxCount, LinkProbability: g.Links.Probability}
 	if len(g.Providers) == 0 {
 		opts.Operations = append(opts.Operations, traceOperations["http"])
 	}
@@ -88,7 +88,8 @@ func makeTracePlan(cfg config.Scenario) (tracePlan, error) {
 		opts.Weights = append(opts.Weights, p.Weight)
 	}
 	size, err := config.ByteSize(p.Batch.MaxBytes)
-	if err != nil || size > math.MaxInt32 || size < 256 || int64(t.MaxSpans) > size/256 {
+	estimatedSpanBytes := int64(256 + 48*g.Events.MaxCount)
+	if err != nil || size > math.MaxInt32 || size < estimatedSpanBytes || int64(t.MaxSpans) > size/estimatedSpanBytes {
 		return tracePlan{}, fmt.Errorf("maximum trace size exceeds batch byte budget")
 	}
 	queueBytes, err := config.ByteSize(p.Queue.MaxBytes)

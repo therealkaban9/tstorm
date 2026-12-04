@@ -190,7 +190,7 @@ func validateGenerator(path string, g Generator, maxSeries int) error {
 			return invalid(path+".labels."+name+".cardinality", "must be positive")
 		}
 	}
-	if !probability(g.ExemplarRatio) || !probability(g.ErrorRate) || !probability(g.Stacktrace.Probability) {
+	if !probability(g.ExemplarRatio) || !probability(g.ErrorRate) || !probability(g.Stacktrace.Probability) || !probability(g.Links.Probability) {
 		return invalid(path, "probabilities must be in [0,1]")
 	}
 	size := g.MessageSize
@@ -200,6 +200,9 @@ func validateGenerator(path string, g Generator, maxSeries int) error {
 	if g.Multiline.MaxLines < 0 || g.Stacktrace.MinFrames < 0 || g.Stacktrace.MaxFrames < g.Stacktrace.MinFrames ||
 		g.Stacktrace.NestedCauses < 0 || g.Attributes.MinCount < 0 || g.Attributes.MaxCount < g.Attributes.MinCount {
 		return invalid(path, "invalid message bounds")
+	}
+	if g.Events.MinCount < 0 || g.Events.MaxCount < g.Events.MinCount || g.Events.MaxCount > 16 {
+		return invalid(path+".events", "expected 0 <= min_count <= max_count <= 16")
 	}
 	t := g.Topology
 	if t.Type != "" && (!oneOf(t.Type, "chain", "fanout", "balanced_tree", "random_tree", "fixed") ||
@@ -303,7 +306,7 @@ func validatePipelines(cfg Scenario) error {
 		}
 		if (p.Signal == "metrics") != (g.Type == "prometheus") ||
 			(p.Signal != "logs" && (len(g.Styles) > 0 || len(g.Severity) > 0 || g.MessageSize != (MessageSize{}))) ||
-			(p.Signal != "traces" && (g.Topology.Type != "" || len(g.Providers) > 0)) {
+			(p.Signal != "traces" && (g.Topology.Type != "" || len(g.Providers) > 0 || g.Events != (Attributes{}) || g.Links != (TraceLinks{}))) {
 			return invalid(path+".generator", "generator is incompatible with signal")
 		}
 		if _, ok := cfg.Profiles[p.Profile]; !ok {

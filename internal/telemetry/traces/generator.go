@@ -11,13 +11,15 @@ import (
 )
 
 type Span struct {
-	ID        [8]byte
-	ParentID  [8]byte
-	Service   string
-	Operation string
-	Start     time.Time
-	End       time.Time
-	Failed    bool
+	ID          [8]byte
+	ParentID    [8]byte
+	Service     string
+	Operation   string
+	Start       time.Time
+	End         time.Time
+	Failed      bool
+	Events      uint8
+	LinkTraceID [16]byte
 }
 
 type Trace struct {
@@ -31,15 +33,17 @@ type Operation struct {
 }
 
 type Options struct {
-	Seed               uint64
-	Topology           string
-	MinDepth, MaxDepth int
-	MinSpans, MaxSpans int
-	MaxChildren        int
-	Duration           time.Duration
-	ErrorRate          float64
-	Operations         []Operation
-	Weights            []float64
+	Seed                 uint64
+	Topology             string
+	MinDepth, MaxDepth   int
+	MinSpans, MaxSpans   int
+	MaxChildren          int
+	Duration             time.Duration
+	ErrorRate            float64
+	MinEvents, MaxEvents int
+	LinkProbability      float64
+	Operations           []Operation
+	Weights              []float64
 }
 
 // Generator produces deterministic traces independent of scheduling order.
@@ -54,6 +58,9 @@ func New(options Options) (Generator, error) {
 		o.MinDepth > o.MaxSpans || o.MaxDepth > 64 || o.MaxChildren <= 0 ||
 		o.Duration/time.Duration(o.MaxDepth) < time.Nanosecond || !(o.ErrorRate >= 0 && o.ErrorRate <= 1) || len(o.Operations) == 0 {
 		return Generator{}, fmt.Errorf("invalid trace topology, duration or operation set")
+	}
+	if o.MinEvents < 0 || o.MaxEvents < o.MinEvents || o.MaxEvents > 16 || !(o.LinkProbability >= 0 && o.LinkProbability <= 1) {
+		return Generator{}, fmt.Errorf("invalid trace events or link probability")
 	}
 	switch o.Topology {
 	case "chain":
@@ -173,6 +180,10 @@ func (w *Workspace) Generate(g Generator, dst []Span, sequence uint64, start tim
 	w.eligible = eligible
 	trace.Spans = slices.Grow(dst[:0], count)
 	step := o.Duration / time.Duration(o.MaxDepth)
+	var metadata *rand.Rand
+	if o.MaxEvents > 0 || o.LinkProbability > 0 {
+		metadata = rand.New(rand.NewPCG(o.Seed^0xca5a826395121157, sequence))
+	}
 	for i, n := range nodes {
 		choice := 0
 		if len(g.cutoffs) == 0 {
@@ -187,6 +198,13 @@ func (w *Workspace) Generate(g Generator, dst []Span, sequence uint64, start tim
 		binary.BigEndian.PutUint64(span.ID[:], uint64(i)+1)
 		if n.parent >= 0 {
 			span.ParentID = trace.Spans[n.parent].ID
+		}
+		if o.MaxEvents > 0 {
+			span.Events = uint8(o.MinEvents + metadata.IntN(o.MaxEvents-o.MinEvents+1))
+		}
+		if sequence > 0 && o.LinkProbability > 0 && metadata.Float64() < o.LinkProbability {
+			span.LinkTraceID = trace.ID
+			binary.BigEndian.PutUint64(span.LinkTraceID[8:], sequence-1)
 		}
 		trace.Spans = append(trace.Spans, span)
 	}

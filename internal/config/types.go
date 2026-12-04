@@ -96,6 +96,8 @@ type Generator struct {
 	Multiline     Multiline          `yaml:"multiline,omitempty" json:"multiline,omitempty"`
 	Topology      Topology           `yaml:"topology,omitempty" json:"topology,omitempty"`
 	Providers     []Provider         `yaml:"providers,omitempty" json:"providers,omitempty"`
+	Events        Attributes         `yaml:"events,omitempty" json:"events,omitempty"`
+	Links         TraceLinks         `yaml:"links,omitempty" json:"links,omitempty"`
 	ErrorRate     float64            `yaml:"error_rate,omitempty" json:"error_rate,omitempty"`
 }
 type Cardinality struct {
@@ -116,6 +118,10 @@ type MessageSize struct {
 	MeanBytes    int    `yaml:"mean_bytes,omitempty" json:"mean_bytes,omitempty"`
 	MedianBytes  int    `yaml:"median_bytes,omitempty" json:"median_bytes,omitempty"`
 }
+type TraceLinks struct {
+	Probability float64 `yaml:"probability,omitempty" json:"probability,omitempty"`
+}
+
 type Stacktrace struct {
 	Probability  float64 `yaml:"probability,omitempty" json:"probability,omitempty"`
 	MinFrames    int     `yaml:"min_frames,omitempty" json:"min_frames,omitempty"`

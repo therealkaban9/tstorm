@@ -175,6 +175,9 @@
             }
           ]
         },
+        "events": {
+          "$ref": "#/$defs/Attributes"
+        },
         "exemplar_ratio": {
           "anyOf": [
             {
@@ -191,6 +194,9 @@
             "$ref": "#/$defs/Label"
           },
           "type": "object"
+        },
+        "links": {
+          "$ref": "#/$defs/TraceLinks"
         },
         "message_size": {
           "$ref": "#/$defs/MessageSize"
@@ -1127,6 +1133,23 @@
         },
         "type": {
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TraceLinks": {
+      "additionalProperties": false,
+      "properties": {
+        "probability": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ]
         }
       },
       "type": "object"
