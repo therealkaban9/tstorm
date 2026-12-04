@@ -89,6 +89,7 @@ Make writes benchmark results to `bin/test-results/bench.txt`. [More benchmarks,
 
 ## Documentation
 
+- [Web UI and Kubernetes integration](docs/ui.md)
 - [Trace load testing and Kubernetes](docs/trace-load.md)
 - [Local sandbox and CLI usage](docs/usage.md)
 - [Protocol compatibility](docs/protocols.md)

@@ -25,6 +25,6 @@ func newServeCommands(f *configFlags) *cobra.Command {
 	}
 	prometheus.Flags().StringVar(&address, "listen", "127.0.0.1:9091", "Synthetic scrape listen address")
 	prometheus.Flags().DurationVar(&refresh, "refresh", time.Second, "Snapshot update interval")
-	group.AddCommand(prometheus)
+	group.AddCommand(prometheus, newUICommand())
 	return group
 }

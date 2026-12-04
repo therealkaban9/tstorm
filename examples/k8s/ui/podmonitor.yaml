@@ -1,0 +1,13 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: tstorm-ui-runs
+  namespace: tstorm-load
+spec:
+  selector:
+    matchLabels:
+      tstorm.io/ui: "true"
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 5s

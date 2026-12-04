@@ -1,0 +1,84 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tstorm-ui-settings
+  namespace: tstorm-load
+data:
+  allowed-endpoints: ""
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tstorm-ui-scenarios
+  namespace: tstorm-load
+data:
+  traces.yaml: |
+    apiVersion: tstorm/v1
+    kind: Scenario
+    metadata:
+      name: traces-smoke
+    runtime:
+      duration: 60s
+      workers: 4
+    profiles:
+      steady: {type: constant, rate: 1000}
+    generators:
+      traces:
+        type: synthetic
+    exporters:
+      discard: {type: discard}
+    pipelines:
+      - name: traces
+        signal: traces
+        generator: traces
+        profile: steady
+        rate_unit: traces_per_second
+        batch: {max_items: 64, max_bytes: 256KiB, flush_interval: 10ms}
+        queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+        exporters: [discard]
+  traces-spike.yaml: |
+    apiVersion: tstorm/v1
+    kind: Scenario
+    metadata: {name: traces-spike}
+    runtime: {duration: 120s, workers: 4}
+    profiles:
+      workload: {type: spike, baseline: 200, peak: 1000, interval: 30s, spike_duration: 10s}
+    generators:
+      traces: {type: synthetic}
+    exporters:
+      discard: {type: discard}
+    pipelines:
+      - name: traces
+        signal: traces
+        generator: traces
+        profile: workload
+        rate_unit: traces_per_second
+        batch: {max_items: 64, max_bytes: 256KiB, flush_interval: 10ms}
+        queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+        exporters: [discard]
+  traces-pyramid.yaml: |
+    apiVersion: tstorm/v1
+    kind: Scenario
+    metadata: {name: traces-pyramid}
+    runtime: {duration: 120s, workers: 4}
+    profiles:
+      climb: {type: ramp, start: 200, end: 1000, duration: 60s}
+      descend: {type: ramp, start: 1000, end: 200, duration: 60s}
+      workload:
+        type: composite
+        stages:
+          - {profile: climb, duration: 60s}
+          - {profile: descend, duration: 60s}
+    generators:
+      traces: {type: synthetic}
+    exporters:
+      discard: {type: discard}
+    pipelines:
+      - name: traces
+        signal: traces
+        generator: traces
+        profile: workload
+        rate_unit: traces_per_second
+        batch: {max_items: 64, max_bytes: 256KiB, flush_interval: 10ms}
+        queue: {capacity: 1000, max_bytes: 1MiB, policy: drop_newest}
+        exporters: [discard]

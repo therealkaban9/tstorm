@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,9 +60,25 @@ func (f *configFlags) load(cmd *cobra.Command) (config.Scenario, error) {
 		defer func() { _ = file.Close() }() // No writes are made to the input file.
 		reader = file
 	}
+	if path == "" && !flags.Changed("config") {
+		if encoded := os.Getenv("TSTORM_CONFIG_BASE64"); encoded != "" {
+			if len(encoded) > 65536 {
+				return config.Scenario{}, fmt.Errorf("encoded scenario exceeds size limit")
+			}
+			data, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				return config.Scenario{}, fmt.Errorf("invalid encoded scenario: %w", err)
+			}
+			reader = bytes.NewReader(data)
+		}
+	}
+
 	cfg, err := config.Load(reader, os.LookupEnv, overrides)
 	if err != nil {
 		return config.Scenario{}, err
+	}
+	if instance := os.Getenv("TSTORM_TRACE_INSTANCE"); instance != "" {
+		cfg.Runtime.TraceNamespace = instance
 	}
 	f.effectiveLogFormat = cfg.Observability.Logging.Format
 	return cfg, config.Validate(cfg)
