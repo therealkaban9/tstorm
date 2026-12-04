@@ -55,8 +55,13 @@ jobs:
       fail-fast: false
       matrix:
         backend: [prometheus, victoriametrics, tempo, victorialogs, victoriatraces, collector, faults]
+        tempo_tag: ["3.1.1"]
+        include:
+          - backend: tempo
+            tempo_tag: "2.10.5"
     env:
       STORAGE_BACKEND: ${{ matrix.backend }}
+      TSTORM_TEMPO_IMAGE_TAG: ${{ matrix.tempo_tag }}
     steps:
       - uses: actions/checkout@v4.2.2
       - uses: actions/setup-go@v5.5.0

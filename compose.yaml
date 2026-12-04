@@ -55,7 +55,7 @@ services:
 
   tempo:
     profiles: [tempo, collector, core]
-    image: grafana/tempo:3.1.1
+    image: grafana/tempo:${TSTORM_TEMPO_IMAGE_TAG:-3.1.1}
     command: ["-config.file=/etc/tempo.yaml", "-target=all"]
     ports:
       - "127.0.0.1:${TSTORM_TEMPO_PORT:-3200}:3200"
