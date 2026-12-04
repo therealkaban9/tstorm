@@ -1,43 +1,33 @@
-# Запуск нагрузки на tracing storage
+# Load testing trace storage
 
-1. Выберите OTLP endpoint и проверьте его коротким прогоном с чтением трейса из хранилища.
-2. Выберите профиль и число реплик. В open-loop указывайте rate на одну реплику. Для 5 000 трейсов/с используйте пять реплик по 1 000 или один процесс с `--rate 5000`.
-3. На этапе настройки проверьте счётчики scheduled/generated traces, принятых spans, пропусков и попыток отправки. Отдельно измеряйте запросы OTLP/с и время дренирования.
-4. Для сравнения задержек приёмников используйте closed-loop с фиксированным числом воркеров.
+1. Choose an OTLP endpoint and verify a short run by reading a trace back from storage.
+2. Choose a profile and replica count. By default, open-loop rates apply per replica. For 5,000 traces/s, run five replicas at 1,000 each or one process with `--rate 5000`.
+3. Check scheduled and generated traces, accepted spans, missed work, and export attempts. Measure OTLP requests/s and drain time separately.
+4. Use closed-loop mode with a fixed worker count when comparing receiver latency.
 
-## Endpoint
+## Endpoints
 
-| Хранилище | OTLP HTTP для хостового sandbox | OTLP gRPC |
+| Backend | OTLP HTTP from the host | OTLP gRPC from the host |
 | --- | --- | --- |
 | Tempo 2.x / 3.x | `http://127.0.0.1:14318/v1/traces` | `127.0.0.1:14317` |
-| VictoriaTraces | `http://127.0.0.1:10428/insert/opentelemetry/v1/traces` | Пример использует HTTP |
+| VictoriaTraces | `http://127.0.0.1:10428/insert/opentelemetry/v1/traces` | The example uses HTTP |
 
-В Kubernetes подставьте адрес сервиса приёма OTLP, например адрес Tempo
-distributor или OTLP gateway. Для gRPC укажите `type: otlp_grpc` и
-`endpoint: host:port` в сценарии. Для локального plaintext gRPC требуется
-явное `tls: {enabled: false}`. Для TLS используются системные корни или
-`tls.ca_file`. Bearer token читается из переменной через `auth.token_env`.
+In Kubernetes, use the OTLP receiver service address, such as a Tempo distributor or an OTLP gateway. For gRPC, set `type: otlp_grpc` and `endpoint: host:port`. Local plaintext gRPC requires `tls: {enabled: false}`. TLS uses system roots or the root specified by `tls.ca_file`. Use `auth.token_env` to read a bearer token from the environment. [Tempo configuration](https://grafana.com/docs/tempo/latest/configuration/)
 
-[Конфигурация Tempo](https://grafana.com/docs/tempo/latest/configuration/)
+## Profiles
 
-## Профили
-
-| Файл в `configs/examples/trace-load` | Нагрузка одной реплики |
+| File in `configs/examples/trace-load` | Workload |
 | --- | --- |
-| `constant.yaml` | 1 000 трейсов/с в течение минуты |
-| `requests.yaml` | 1 000 трейсов/с, один трейс на OTLP-запрос |
-| `spike.yaml` | 200 трейсов/с, пик 1 000 на три секунды каждые 15 секунд |
-| `pyramid.yaml` | Линейный подъём 200 → 1 000 за 30 секунд и спад 1 000 → 200 за 30 секунд |
-| `closed-loop.yaml` | 16 воркеров, один трейс на OTLP-запрос, запуск следующего после завершения предыдущего |
+| `constant.yaml` | 1,000 traces/s per replica for one minute |
+| `requests.yaml` | 1,000 traces/s per replica, with one trace per OTLP request |
+| `spike.yaml` | 200 traces/s per replica, spiking to 1,000 for three seconds every 15 seconds |
+| `pyramid.yaml` | Per replica, a linear ramp from 200 to 1,000 over 30 seconds, then back to 200 over 30 seconds |
+| `closed-loop.yaml` | 16 workers per replica, one trace per OTLP request, with each worker waiting for completion before starting the next |
+| `production.yaml` | 5,000 traces/s shared across five replicas, with result thresholds and progress logs |
 
-В closed-loop `--workers` задаёт параллелизм аналогично `hey -c`.
-`transport.max_in_flight` должен быть не меньше числа воркеров. Все
-запросы используют общий долгоживущий HTTP transport или gRPC channel.
-При `batch.max_items: 1` один успешный запрос соответствует одному трейсу.
-Closed-loop ограничен параллелизмом и временем. Для ограничения целевого
-числа трейсов/с используйте open-loop.
+In closed-loop mode, `--workers` controls concurrency like `hey -c`. Set `transport.max_in_flight` at least as high as the worker count. Requests share a long-lived HTTP transport or gRPC channel. With `batch.max_items: 1`, each successful request carries one trace. Closed-loop load is bounded by concurrency and duration. Use open-loop to target a fixed trace rate.
 
-## Локальный запуск
+## Local run
 
 ```sh
 make build sandbox-tempo-up
@@ -48,97 +38,52 @@ export TSTORM_TRACE_NAMESPACE="$(uuidgen)"
 make sandbox-tempo-down
 ```
 
-Для Tempo 2 задайте `TSTORM_TEMPO_IMAGE_TAG=2.10.5` перед запуском sandbox.
-Для VictoriaTraces используйте `make sandbox-victoriatraces-up`,
-`make test-victoriatraces` и адрес из таблицы.
+Set `TSTORM_TEMPO_IMAGE_TAG=2.10.5` before starting the sandbox to use Tempo 2. For VictoriaTraces, use `make sandbox-victoriatraces-up`, `make test-victoriatraces`, and the URL in the endpoint table.
 
 ## Kubernetes Job
 
-Соберите образ из корневого Dockerfile и сделайте его доступным в тестовом
-кластере. Укажите его неизменяемый tag или digest в [Job](../deployments/k8s/trace-load-job.yaml).
-Создайте ConfigMap и запустите Job в выбранном тестовом namespace.
+Build the image from the root Dockerfile and make it available to the test cluster. Set an immutable tag or digest in the [Job manifest](../deployments/k8s/trace-load-job.yaml). Create the ConfigMap and Job in the intended test namespace.
 
 ```sh
 kubectl -n loadtest create configmap tstorm-traces \
-  --from-file=scenario.yaml=configs/examples/trace-load/constant.yaml \
+  --from-file=scenario.yaml=configs/examples/trace-load/production.yaml \
   --from-literal=endpoint=http://tempo-distributor.tracing.svc:4318/v1/traces
 kubectl -n loadtest create -f deployments/k8s/trace-load-job.yaml
 kubectl -n loadtest logs -l job-name=tstorm-traces --prefix --max-log-requests=5
 kubectl -n loadtest wait --for=condition=complete job/tstorm-traces --timeout=180s
 ```
 
-Job запускает пять pods с одинаковым профилем. UID из Downward API
-выделяет отдельное пространство trace ID каждому pod. Pods стартуют
-независимо, поэтому пики профилей могут смещаться на время разницы старта.
-При повторном запуске создайте Job с новым именем и отдельный ConfigMap,
-если нужно менять параметры параллельно с активным прогоном.
+The Job starts five pods with the same profile. The Downward API exposes a pod UID to keep each pod's trace IDs distinct. Pods start independently, so spikes can be offset by the difference in startup times. Give a new run a new Job name and use a separate ConfigMap if its settings differ from an active run.
 
-Контейнер пишет JSON Lines в stderr. Стартовое событие содержит scenario,
-instance, профиль, режим и workers. Итоговое событие содержит outcome,
-generated traces/s, export attempts/s и счётчики доставки в spans.
-Самодиагностика доступна на порту 9090 внутри pod. Этот порт не нужно
-публиковать через внешний Service.
+The container writes JSON Lines to stderr. The startup event includes the scenario, instance, profile, mode, and worker count. The final event includes the outcome, generated traces/s, export attempts/s, and delivery counts in spans. The admin endpoints are available on port 9090 inside the pod.
 
-## Проверка на локальном стенде
+### Result thresholds and metrics
 
-Apple M4 Pro, Docker Desktop, 10 секунд на сценарий, 4–8 spans на трейс.
-Tempo 2.10.5 и 3.1.1 прошли E2E с чтением трейса после HTTP и gRPC.
-VictoriaTraces 0.13.0 прошёл E2E по HTTP.
+`production.yaml` divides its 5,000 traces/s target across `runtime.trace_replicas: 5`. Keep that value aligned with the Job's `parallelism` and `completions`. In this configuration, `--rate` overrides the aggregate target. The minimum result threshold applies to each pod.
 
-| Сценарий | Трейсы | OTLP-запросы/с | Пропуски / отклонённые spans |
+The runner checks `runtime.trace_checks` after draining. The example requires at least 950 generated traces/s per pod and allows at most 1% dropped traces and 1% unconfirmed spans. Omit a threshold to disable it, or set it to zero for zero tolerance. A failed check produces a nonzero exit code and a reason on stderr. The scheduler emits JSON progress every five seconds. Use `run_id` to group logs from one Job and `instance` to distinguish pods.
+
+If the cluster runs Prometheus Operator, apply the [PodMonitor](../deployments/k8s/trace-load-podmonitor.yaml) in the same namespace and ensure your Prometheus selects it. It scrapes `/metrics` from each pod's `admin` port.
+
+`tstorm_otlp_slot_wait_seconds` measures time waiting for a transport slot. `tstorm_otlp_response_seconds` measures the exchange after slot acquisition, including the HTTP response read or the gRPC call. Metrics use the configured exporter name and protocol as labels and count retries separately. The `tstorm sandbox` Grafana dashboard shows p50/p95/p99, in-flight requests, status codes, timeouts, and slot acquisition failures. Storage panels use native Tempo and VictoriaTraces counters plus process CPU and RSS.
+
+For a 15–30-minute Kubernetes soak, update the scenario duration and allow for startup and drain time in the Job's `activeDeadlineSeconds`. Set `batch.max_items: 1` for the OTLP requests/s workload. Compare all five pods, then repeat with a slow receiver and send SIGTERM to one pod in the test namespace.
+
+### Local soak
+
+Set `TSTORM_TRACE_ENDPOINT` and run `make trace-soak-local` to launch five local processes. The default is 15 minutes with batching. Set `TSTORM_TRACE_SOAK_MODE=requests` for one trace per request or `TSTORM_TRACE_SOAK_DURATION=20s` for a smoke run. The runner saves JSONL from each replica and an aggregate summary in a temporary directory. The Make target fails if any process fails.
+
+## Verified results
+
+The following runs used an Apple M4 Pro, Docker Desktop, and 4–8 spans per trace. End-to-end tests read traces back from Tempo 2.10.5 and 3.1.1 after export over HTTP and gRPC, and from VictoriaTraces 0.13.0 after export over HTTP.
+
+| Scenario | Traces in 10 seconds | OTLP requests/s | Missed traces / rejected spans |
 | --- | ---: | ---: | ---: |
-| Tempo 3.1.1, батчи, один процесс | 50 000 | ~100 | 0 / 0 |
-| VictoriaTraces 0.13.0, батчи, один процесс | 50 000 | ~100 | 0 / 0 |
-| Tempo 3.1.1, один трейс на запрос | 50 000 | ~4 983 | 0 / 0 |
-| Tempo 3.1.1, батчи, пять локальных процессов | 50 000 суммарно | ~496 | 0 / 0 |
+| Tempo 3.1.1, batched, one process | 50,000 | ~100 | 0 / 0 |
+| VictoriaTraces 0.13.0, batched, one process | 50,000 | ~100 | 0 / 0 |
+| Tempo 3.1.1, one trace per request | 50,000 | ~4,983 | 0 / 0 |
+| Tempo 3.1.1, batched, five local processes | 50,000 total | ~496 | 0 / 0 |
 
-Скорость в итоговом отчёте учитывает время дренирования.
-Kubernetes-манифест проверен через client dry-run. Прогон пяти реплик
-в Kubernetes остаётся отдельной проверкой на целевом кластере.
+Reported rates include drain time. Five local processes also passed the production thresholds in both 20-second smoke runs against Tempo 3.1.1. Each scheduled and generated 100,000 traces in aggregate. The batched run made 9,992 OTLP attempts and the unbatched run made 100,000. Both had zero unconfirmed spans.
 
-## Production-прогон и условия успеха
-
-`configs/examples/trace-load/production.yaml` задаёт общий open-loop rate
-5 000 трейсов/с и делит профиль на `runtime.trace_replicas: 5`.
-Значение должно совпадать с `parallelism` и `completions` Job. При
-масштабировании обновляйте их вместе. В этой конфигурации `--rate`
-переопределяет общую цель, а минимальный порог относится к одному pod.
-
-Пороги в `runtime.trace_checks` проверяются после дренирования.
-Пример требует минимум 950 сгенерированных трейсов/с на pod, не более 1%
-потерянных трейсов и не более 1% неподтверждённых spans. Игнорирование
-порога задаётся отсутствием соответствующего поля. Ноль означает нулевой
-допуск. Несоблюдение порога даёт ненулевой exit code и причину в stderr.
-Прогресс пишется в JSON каждые пять секунд при работе планировщика.
-`run_id` группирует логи одного Job, а `instance` различает pods.
-
-При наличии Prometheus Operator подключите
-[PodMonitor](../deployments/k8s/trace-load-podmonitor.yaml) в том же namespace.
-Убедитесь, что Prometheus выбирает этот PodMonitor. По умолчанию он собирает
-`/metrics` с каждого pod через порт `admin`.
-
-Новые метрики `tstorm_otlp_response_seconds` и `tstorm_otlp_slot_wait_seconds`
-разделяют ожидание слота и время сетевого обмена. Для HTTP последнее включает
-чтение ответа, для gRPC измеряет вызов RPC. Счётчики разбиты по имени
-exporter из YAML и протоколу. Подсчёт повторов ведётся отдельно. В sandbox
-дашборд `tstorm sandbox` показывает p50/p95/p99, in-flight, ответы по кодам,
-таймауты и ошибки очереди транспорта. Панели storage используют собственные
-счётчики Tempo и VictoriaTraces и метрики CPU/RSS процесса.
-
-Для длительной проверки измените duration в production-сценарии на 15–30
-минут и задайте `activeDeadlineSeconds` Job с запасом на старт и дренирование.
-Повторите с `batch.max_items: 1` для цели в OTLP-запросах/с. Сравните результаты
-всех пяти pods и повторите с замедлением приёмника и SIGTERM одного pod в
-тестовом namespace.
-
-Для локальной проверки пяти процессов укажите URL и запустите
-`make trace-soak-local`. По умолчанию используются 15 минут и батчи.
-Для одного трейса на запрос задайте `TSTORM_TRACE_SOAK_MODE=requests`.
-Для короткого smoke-прогона задайте `TSTORM_TRACE_SOAK_DURATION=20s`.
-Скрипт сохраняет JSONL каждой реплики и объединённую сводку в отдельном
-временном каталоге. Любой неуспешный процесс завершает Make-цель с ошибкой.
-
-Smoke с production-порогами на локальном Tempo 3.1.1 прошёл на пяти
-процессах в обоих режимах. За 20 секунд в каждом прогоне было запланировано
-и сгенерировано 100 000 трейсов. С батчами выполнено 9 992 попытки OTLP,
-в режиме одного трейса на запрос — 100 000. Неподтверждённых spans не было.
+The Kubernetes Job passed a client dry run. A five-pod soak and PodMonitor discovery remain to be verified on the target cluster.

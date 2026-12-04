@@ -1,50 +1,26 @@
-# Расширение tstorm
+# Extending tstorm
 
-CLI читает YAML через `internal/config`, валидирует спецификацию и передаёт
-типизированный сценарий в `internal/localrun`. Рабочий путь разделён на
-профиль, scheduler, очередь, воркеры и транспорт. Сетевой exporter получает
-готовые данные и возвращает счётчики доставки.
+The CLI loads and validates YAML through `internal/config` and passes a typed scenario to `internal/localrun`. A run combines a load profile, scheduler, bounded queue, workers, and transport. Network exporters receive encoded or typed data and report delivery counts.
 
-## Профили
+## Profiles
 
-Новый профиль реализует `scheduler.LoadProfile` и, для точной интеграции
-rates и режима scrape, `scheduler.Integrator`. Добавьте конструктор в
-`internal/profile`, проверку параметров и вызов в `config.BuildProfiles`,
-затем включите имя в `tstorm list profiles`. Тестируйте начало, конец,
-случай пустого интервала и эквивалентность интеграла при разбиении интервала.
+Implement `scheduler.LoadProfile` for the instantaneous rate and `scheduler.Integrator` for exact rate integration and scrape mode. Add a constructor in `internal/profile`, parameter validation and wiring in `config.BuildProfiles`, and the profile name in `tstorm list profiles`. Test the start and end boundaries, empty intervals, and whether splitting an interval preserves its integral.
 
-## Генераторы
+## Generators
 
-Размещайте моделирование в `internal/telemetry/<signal>`. Генератор получает
-seed и порядковый номер записи. Результат должен воспроизводиться независимо
-от числа воркеров. Локальные scratch-буферы принадлежат воркеру. Данные,
-переданные в очередь, не должны ссылаться на изменяемую память воркера без
-явно переданного владения.
+Put signal-specific generation in `internal/telemetry/<signal>`. A generator uses the seed and record sequence number, so its output should be reproducible across worker counts. Workers own their scratch buffers. Queue entries that reference mutable memory must transfer ownership explicitly.
 
-Новый лог-стиль добавляется в список `StyleNames` и маршрутизацию
-`AppendBody`. Сохраните один логический event для multiline. Новый
-провайдер трейсов подключается в `localrun.SpanProviders` через
-`traceOperations`. Тестируйте содержимое, детерминизм, ограничения размера
-и стоимость аллокаций.
+Add new log styles to `StyleNames` and `AppendBody`. Preserve a single logical record for multiline output. Add a trace provider to `traceOperations` in `internal/localrun` so it appears in `SpanProviders`. Test payload content, determinism, size limits, and allocation costs.
 
-## Транспорты
+## Transports
 
-Транспорт принимает `context.Context`, ограничивает время операции и
-параллелизм, использует долгоживущий клиент или пул соединений. Для готовых
-байтов реализуйте `engine.EncodedSink`, для типизированного протокола
-используйте интерфейс на стороне конкретного runner.
+Accept `context.Context`, bound operation time and concurrency, and reuse a long-lived client or connection pool. Implement `engine.EncodedSink` for encoded payloads. For typed protocols, use the consumer interface in the corresponding runner.
 
-Подключите exporter в проверке сценария и в ветке открытия ресурса.
-Регистрируйте его имя в CLI discovery после подключения рабочего пути.
-HTTP 2xx и socket write сами по себе не подтверждают приём записей.
-Укажите правила ACK, retry, компрессии и максимального payload в
-[матрице протоколов](protocols.md).
+Wire the exporter into scenario validation and resource creation, then add its name to CLI discovery. Classify HTTP 2xx or a successful socket write as unknown delivery when the protocol gives no record-level acknowledgment. Document acknowledgments, retries, compression, and payload limits in the [protocol matrix](protocols.md).
 
-Универсальная immutable registry в `internal/registry` проверяет дубликаты
-фабрик и фиксирует список имён после регистрации. Runtime пока использует
-явные точки подключения в каждом runner.
+The immutable registry in `internal/registry` checks for duplicate factories and freezes the name list after registration. Runners currently wire their dependencies explicitly.
 
-## Проверки
+## Checks
 
 ```sh
 make check test-race
@@ -53,7 +29,4 @@ make schema
 make bench BENCH_TAGS=integration
 ```
 
-Перегенерируйте schema при изменении YAML-структур. Для нового сетевого пути
-добавьте проверку на loopback и E2E с закреплённой версией совместимого
-приёмника. Перед оптимизацией снимайте CPU/heap профили и сравнивайте
-одинаковые benchmark fixtures.
+Regenerate the schema after changing YAML types. Test new network paths on loopback and against a pinned compatible receiver. Capture CPU and heap profiles before optimizing and compare runs with the same benchmark fixtures.

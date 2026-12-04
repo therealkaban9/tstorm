@@ -1,29 +1,23 @@
-# Совместимость протоколов tstorm v1
+# Protocol compatibility
 
-| Путь | Полезная нагрузка | Компрессия и точность | Результат доставки | Проверенное окружение |
+| Path | Payload | Compression and precision | Delivery outcome | Verified environment |
 | --- | --- | --- | --- | --- |
-| `serve prometheus`, Prometheus Text 0.0.4 | Counter, gauge, classic histogram, summary | Без компрессии, текущий snapshot без явного timestamp | Prometheus сам выполняет scrape | Prometheus из Compose, проверка PromQL |
-| `serve prometheus`, OpenMetrics 1.0 | Те же типы, плюс metadata unit | Без компрессии, snapshot без явного timestamp | Scrape с выбором media type | Prometheus из Compose, проверка PromQL |
-| `serve prometheus`, `file` | Prometheus Text или OpenMetrics | Полный файл заменяется атомарно | Snapshot опубликован после rename | Локальный CLI smoke |
-| Remote Write 1.0 | CLI: counter и gauge. Кодировщик также раскладывает classic histogram и summary в простые ряды | Snappy block, timestamp в миллисекундах | HTTP 2xx учитывается как `unknown` | VictoriaMetrics, экспорт рядов через HTTP API |
-| OTLP metrics HTTP/gRPC | Cumulative monotonic sum и gauge, resource/scope | HTTP protobuf без компрессии, gRPC с опциональным gzip, timestamp в наносекундах | OTLP partial success указывает число отклонённых точек | Collector → VictoriaMetrics по HTTP, gRPC loopback |
-| OTLP logs HTTP/gRPC | Body, severity, resource service.name, scope | HTTP protobuf без компрессии, gRPC с опциональным gzip, timestamp в наносекундах | OTLP partial success указывает число отклонённых записей | Collector → VictoriaLogs по HTTP, gRPC loopback |
-| OTLP traces HTTP/gRPC | Trace/span IDs, parents, timestamps, status, events и links | HTTP protobuf без компрессии, gRPC с опциональным gzip, timestamp в наносекундах | OTLP partial success указывает число отклонённых spans | Tempo напрямую по HTTP и gRPC. VictoriaTraces напрямую по HTTP. Оба через Collector |
-| VictoriaLogs JSON Lines | NDJSON с полями `message`, `timestamp`, `service` | Опциональный gzip, RFC 3339 с дробными секундами | HTTP 2xx учитывается как `unknown` | VictoriaLogs, LogsQL после отправки |
-| Локальные `stdout`, `file`, `discard` | По одному NDJSON-объекту на запись; discard также поддерживается для метрик и трейсов | Без транспортной компрессии | Успех локальной записи или обработки | Unit, CLI smoke |
-| Syslog TCP | RFC 5424-style, длина кадра в байтах по RFC 6587 | Plain TCP, UTC, без компрессии | Успешная запись в socket учитывается как `unknown` | Loopback, проверка framing и повторного использования соединения |
-| Syslog UDP | Одно RFC 5424-style сообщение на датаграмму | Plain UDP, до 480 байт, без компрессии | Запись в socket учитывается как `unknown` | Loopback, проверка границ датаграмм |
+| `serve prometheus`, Prometheus Text 0.0.4 | Counter, gauge, classic histogram, summary | Uncompressed snapshot with implicit scrape timestamp | Prometheus pull | Docker Compose Prometheus, verified with PromQL |
+| `serve prometheus`, OpenMetrics 1.0 | Same metric types and unit metadata | Uncompressed snapshot with implicit scrape timestamp | Media type negotiation | Docker Compose Prometheus, verified with PromQL |
+| `serve prometheus`, `file` | Prometheus Text or OpenMetrics | Atomic replacement of the full snapshot | Published after rename | Local CLI smoke test |
+| Remote Write 1.0 | CLI counter and gauge. The encoder also expands classic histograms and summaries into scalar series. | Snappy block, millisecond timestamps | HTTP 2xx is recorded as `unknown` | VictoriaMetrics series readback through its HTTP API |
+| OTLP metrics over HTTP/gRPC | Cumulative monotonic sum and gauge, resource and scope metadata | Uncompressed HTTP Protobuf, optional gzip on gRPC, nanosecond timestamps | Partial success reports rejected points | HTTP through Collector to VictoriaMetrics, gRPC loopback |
+| OTLP logs over HTTP/gRPC | Body, severity, resource service name, and scope | Uncompressed HTTP Protobuf, optional gzip on gRPC, nanosecond timestamps | Partial success reports rejected records | HTTP through Collector to VictoriaLogs, gRPC loopback |
+| OTLP traces over HTTP/gRPC | Trace and span IDs, parents, timestamps, status, events, and links | Uncompressed HTTP Protobuf, optional gzip on gRPC, nanosecond timestamps | Partial success reports rejected spans | Tempo directly over HTTP and gRPC, VictoriaTraces directly over HTTP, and both through Collector |
+| VictoriaLogs JSON Lines | NDJSON with `message`, `timestamp`, and `service` | Optional gzip, RFC 3339 with fractional seconds | HTTP 2xx is recorded as `unknown` | VictoriaLogs readback through LogsQL |
+| Local `stdout`, `file`, and `discard` | One NDJSON object per log record. Discard also supports metrics and traces. | Uncompressed | Local write or processing completed | Unit and CLI smoke tests |
+| Syslog TCP | RFC 5424-style message with RFC 6587 octet-counted framing | Plain TCP, UTC timestamps, uncompressed | A successful socket write is recorded as `unknown` | Loopback framing and connection reuse |
+| Syslog UDP | One RFC 5424-style message per datagram | Plain UDP, at most 480 bytes per datagram, uncompressed | A successful socket write is recorded as `unknown` | Loopback datagram boundaries |
 
-## Ограничения
+## Limits
 
-- CLI push отправляет scalar metrics. Native и gauge histograms, exemplars и
-  stale markers в отправке пока отсутствуют.
-- `active_series` задаёт число логических рядов. Histogram и summary расширяют
-  один логический update в несколько строк при pull.
-- OTLP rejection counts не идентифицируют отдельные записи. Клиент не
-  повторяет батч после частичного подтверждения.
-- Повтор отправки записи с `unknown` требует явного `retry_unknown`.
-  Повтор после таймаута может дать дубликат.
-- TLS работает через системный trust store. Для OTLP и VictoriaLogs
-  поддерживается свой CA. Plain syslog предназначен для локального стенда
-  или явно настроенной тестовой сети.
+- CLI push supports scalar metrics. Native and gauge histograms, exemplars, and stale markers are unavailable in push mode.
+- `active_series` counts logical series. Pull encoding expands one histogram or summary update into multiple lines.
+- OTLP rejection counts identify the number of rejected records. The client skips batch replay after partial success.
+- Set `retry_unknown` explicitly to allow retrying unknown delivery outcomes. Retries after a timeout may duplicate data.
+- TLS uses the system trust store. OTLP and VictoriaLogs also accept a custom CA. Use plain syslog on a local bench or an explicitly configured test network.

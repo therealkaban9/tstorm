@@ -1,9 +1,6 @@
-# Performance smoke базовых компонентов
+# Performance smoke tests
 
-Проверка 4 декабря 2026 на macOS arm64, Apple M4 Pro, Go 1.27.4. Три коротких
-прогона по 100 мс, `GOMAXPROCS` 1 и 4. В таблице приведены медианы для 4.
-Это локальные ориентиры для воспроизведения и профилирования. Регрессионный
-baseline на контролируемых 8 vCPU / 16 GiB и длительный soak остаются в плане.
+Measured on December 4, 2026 on macOS arm64 with an Apple M4 Pro and Go 1.27.4. Each benchmark ran three times for 100 ms with `GOMAXPROCS` set to 1 and 4. The table shows medians at 4. These results are local reference points. A controlled 8 vCPU / 16 GiB regression baseline and a long soak are still pending.
 
 ```sh
 go version
@@ -13,36 +10,27 @@ go test -tags=integration -run='^$' \
   ./internal/telemetry/logs ./internal/engine ./internal/exporter
 ```
 
-| Сценарий | ns/op | B/op | allocs/op | Дополнительные показатели |
+| Scenario | ns/op | B/op | allocs/op | Notes |
 | --- | ---: | ---: | ---: | --- |
-| Строка из префикса и числа, переиспользуемый `[]byte` | 8,46 | 0 | 0 | 55 байт на операцию |
-| Те же данные, результат `string` через `strings.Builder` | 22,66 | 64 | 1 | 55 байт на операцию |
-| JSON-лог | 13,05 | 0 | 0 | Параллельное кодирование готовой записи |
-| Multiline stacktrace в JSON | 101,2 | 0 | 0 | Параллельное кодирование |
-| Крупный UTF-8 payload в JSON | 4 757 | 3 | 0 | Буфер выделяется на участника бенчмарка |
-| Очередь и 4 воркера | 182,3 | 2 | 0 | Отправка и обработка одного элемента |
-| Scheduler → fan-out → 2 discard sinks | 4 692 | 332 | 6 | 10 batch ticks на операцию, есть пропуски при насыщении |
-| HTTP/1.1 TLS, прогретый пул, 128 записей | 12 778 | 6 350 | 76 | 78 260 req/s, p99 ≤ 262 мкс |
-| HTTP/2 TLS, прогретый пул, 128 записей | 20 433 | 7 284 | 87 | 48 940 req/s, p99 ≤ 262 мкс |
-| OTLP gRPC TLS, прогретый channel, 128 записей | 39 879 | 51 759 | 676 | 25 076 req/s, p99 ≤ 524 мкс |
-| OTLP gRPC TLS, новый channel, 128 записей | 431 743 | 297 498 | 2 201 | 2 316 req/s, p99 ≤ 4 194 мкс |
+| Prefix and number, reused `[]byte` | 8.46 | 0 | 0 | 55 bytes per operation |
+| Same payload as a string via `strings.Builder` | 22.66 | 64 | 1 | 55 bytes per operation |
+| JSON log | 13.05 | 0 | 0 | Parallel encoding of a prepared record |
+| Multiline stack trace in JSON | 101.2 | 0 | 0 | Parallel encoding |
+| Large UTF-8 payload in JSON | 4,757 | 3 | 0 | One buffer per benchmark worker |
+| Queue and 4 workers | 182.3 | 2 | 0 | Submit and process one item |
+| Scheduler → fan-out → 2 discard sinks | 4,692 | 332 | 6 | 10 batch ticks per operation, with missed work under saturation |
+| HTTP/1.1 TLS, warm pool, 128 records | 12,778 | 6,350 | 76 | 78,260 req/s, p99 ≤ 262 µs |
+| HTTP/2 TLS, warm pool, 128 records | 20,433 | 7,284 | 87 | 48,940 req/s, p99 ≤ 262 µs |
+| OTLP gRPC TLS, warm channel, 128 records | 39,879 | 51,759 | 676 | 25,076 req/s, p99 ≤ 524 µs |
+| OTLP gRPC TLS, new channel, 128 records | 431,743 | 297,498 | 2,201 | 2,316 req/s, p99 ≤ 4,194 µs |
 
-В тесте fan-out время симулируется, а payload подготовлен заранее. HTTP и gRPC
-запускают отправителя и простой loopback-приёмник в одном тестовом процессе.
-Аллокации транспорта включают обе стороны. Показатель p99 — верхняя граница
-корзины, а `ns/op` отражает пропускную способность параллельного бенчмарка.
+The fan-out benchmark uses simulated time and a prepared payload. HTTP and gRPC run the exporter and a simple loopback receiver in the same process, so transport allocations include both sides. The p99 value is the upper bucket boundary. Parallel `ns/op` measures throughput.
 
-Для сравнения изменений используйте совместимые файлы результатов
-`make bench BENCH_TAGS=integration` и `make bench-compare BASELINE=<путь>`.
-CPU и heap профили снимаются отдельным прогоном через `make profile-cpu` и
-`make profile-heap` с указанием `PKG`, `BENCH` и, для сетевых случаев,
-`BENCH_TAGS=integration`.
+Run `make bench BENCH_TAGS=integration` and compare compatible output files with `make bench-compare BASELINE=<path>`. Capture CPU and heap profiles separately using `make profile-cpu` and `make profile-heap`. Set `PKG`, `BENCH`, and, for network benchmarks, `BENCH_TAGS=integration`.
 
-## 90 секунд JSON → discard
+## 90-second JSON-to-discard run
 
-Тот же Mac и Go 1.27.4. Цель 100 000 записей/с, четыре воркера и
-`GOMAXPROCS=4`, seed 42. Использован `configs/examples/logs.yaml` с
-добавленными секциями self-metrics и health.
+Same Mac and Go version. The run targeted 100,000 records/s with four workers, `GOMAXPROCS=4`, and seed 42. Add the following settings to `configs/examples/logs.yaml` and save it as `soak.yaml`.
 
 ```yaml
 observability:
@@ -57,22 +45,20 @@ GOMAXPROCS=4 /tmp/tstorm-soak run logs --config soak.yaml \
 sed -n '/^{/p' soak.stderr | jq .
 ```
 
-| Показатель | Значение |
+| Metric | Value |
 | --- | ---: |
-| Запланировано | 9 000 000 |
-| Обработано | 8 873 305 |
-| Фактическая скорость | 98 592 записей/с |
-| Пропущено при планировании | 126 695 (1,41%) |
-| Вытеснено / осталось в очереди | 0 / 0 |
-| Пиковая занятость очереди | 64 000 байт |
-| Максимальный lag планировщика | 10,88 мс |
-| Пиковый RSS по отчёту | 15 695 872 байт |
-| Пиковый Go heap по отчёту | 2 003 856 байт |
-| Горутин по self-metrics, максимум из 29 scrape | 22 |
+| Scheduled | 9,000,000 |
+| Processed | 8,873,305 |
+| Achieved rate | 98,592 records/s |
+| Missed by scheduler | 126,695 (1.41%) |
+| Evicted / remaining in queue | 0 / 0 |
+| Peak queue occupancy | 64,000 bytes |
+| Maximum scheduler lag | 10.88 ms |
+| Reported peak RSS | 15,695,872 bytes |
+| Reported peak Go heap | 2,003,856 bytes |
+| Maximum goroutines across 29 scrapes | 22 |
 
-Self-metrics читались по loopback примерно каждые три секунды. Более высокий
-пик горутин в scrape учитывает обработку самого HTTP-запроса, а пиковый RSS
-получен из отчёта процесса. Это одиночный прогон без сетевого экспортёра.
+Self-metrics were scraped over loopback about every three seconds. The goroutine count includes the scrape handler. Peak RSS comes from the process report. The run used a discard exporter.
 
 ## Syslog TCP loopback
 
@@ -81,8 +67,4 @@ go test -tags=integration ./internal/exporter -run='^$' \
   -bench='^BenchmarkSyslogTCP$' -benchmem -benchtime=100ms -count=3 -cpu=1,4
 ```
 
-На Apple M4 Pro медиана для четырёх CPU составила 2 021 нс на батч
-из 128 заранее собранных кадров. Убрали таймер на горячем пути при наличии
-свободного соединения. Аллокации на отправку сократились с 11 до 4, объём
-с 904 до 264 байт. Приёмник читает TCP поток в discard. Замер включает
-передачу готовых байтов по loopback.
+At four CPUs on the Apple M4 Pro, the median was 2,021 ns per batch of 128 prepared frames. Skipping timer allocation when a pooled connection was available reduced allocations per send from 11 to 4 and memory per send from 904 to 264 bytes. The loopback receiver reads the stream into discard.

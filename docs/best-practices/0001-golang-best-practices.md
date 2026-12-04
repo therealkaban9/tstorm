@@ -1,68 +1,68 @@
-# Go для генератора нагрузки
+# Go Best Practices for Load Generators
 
-Цель — максимальный устойчивый RPS при заданном сценарии и бюджете CPU и памяти. Для генерации строк измеряем также строк/с и байт/с.
+Aim for the highest sustainable request rate within the scenario's CPU and memory budget. For string generation, also measure strings and bytes per second.
 
-## Воркеры и темп
+## Workers and pacing
 
-- Запускайте фиксированное число долгоживущих воркеров. Для генерации строк начните с `GOMAXPROCS` и подберите число по бенчмарку. Для TCP/HTTP подбирайте параллелизм серией прогонов. Начальная оценка числа запросов в работе — целевой RPS × среднее время запроса в секундах.
-- Храните буферы, генератор псевдослучайных чисел и счётчики в воркере. Сводите метрики периодически. Ограничивайте очереди, отслеживайте их заполнение и учитывайте потери. Детальную трассировку и логирование включайте выборочно.
-- Для замера потолка предусмотрите режим без ожидания лимитера. Для заданного RPS планируйте старты независимо от завершения запросов, измеряйте опоздания и пропуски при насыщении. Переиспользуйте таймер планировщика и учитывайте отмену контекста при ожидании.
+- Use a fixed number of long-lived workers. For CPU-bound string generation, start with `GOMAXPROCS` and tune with benchmarks. For TCP and HTTP, sweep concurrency. Estimate initial in-flight requests as target RPS multiplied by mean request duration in seconds.
+- Keep buffers, pseudorandom number generators, and counters worker-local. Aggregate metrics periodically. Bound queues, track their occupancy, and count drops. Sample detailed traces and logs.
+- Include an unpaced mode to measure maximum throughput. For a fixed-RPS profile, schedule starts independently of completions and track lag and missed starts under saturation. Reuse the scheduler timer and honor context cancellation while waiting.
 
-### Настройка параллелизма и расписания
+### Concurrency and scheduling
 
-1. При 20 000 RPS и среднем времени операции 5 мс начальная оценка — 100 запросов в работе. Для синхронного HTTP-воркера, который ждёт ответ перед следующей отправкой, это примерно 100 воркеров. Поднимайте параллелизм ступенями и сравнивайте успешный RPS, p99 и CPU генератора на каждой ступени.
-2. При профиле с заданным RPS храните плановое время старта. Измеряйте задержку в очереди от планового времени до фактического старта, а время запроса — от старта до завершения. Считайте просроченные или пропущенные старты отдельно, чтобы отчёт показывал, какой объём нагрузки реально получил сервер.
-3. Задайте предел длины очереди и допустимого опоздания. Если воркер освободился слишком поздно, учитывайте пропуск по выбранной политике. Для разрешённых всплесков задайте отдельный предел размера серии. Останавливайте приём новой работы по отмене контекста и дожидайтесь завершения воркеров в пределах дедлайна.
-4. Для метрик начните с локальных счётчиков и гистограмм с фиксированными границами. При сводке суммируйте корзины и вычисляйте p99 по общей гистограмме. Используйте ограниченный набор имён сценариев и кодов ошибок, чтобы память отчёта сохраняла предсказуемый размер.
+1. At 20,000 RPS and a 5 ms mean operation time, start with 100 in-flight requests. This corresponds to about 100 synchronous HTTP workers. Raise concurrency in steps and compare successful RPS, p99 latency, and generator CPU at each step.
+2. Store the planned start time. Measure queue delay from the planned time to the actual start, and request latency from the actual start to completion. Count late and missed starts separately so the report shows the load the server actually received.
+3. Bound queue depth and tolerated lag. When a worker becomes available too late, count the missed start according to the overload policy. Limit the size of permitted bursts separately. Stop accepting new work on cancellation and let workers finish within a deadline.
+4. Start with worker-local counters and fixed-bucket histograms. Merge bucket counts before calculating p99. Keep scenario names and error categories bounded to make reporting memory predictable.
 
-## TCP и HTTP
+## TCP and HTTP
 
-- TCP. Переиспользуйте соединение и буфер чтения внутри воркера. Задавайте дедлайны на чтение и запись. Читайте по правилам протокола, например через `io.ReadFull` для кадра фиксированной длины. При потере границ кадра пересоздавайте соединение. Считайте завершённые операции протокола и байты, поскольку TCP передаёт поток.
-- HTTP. Переиспользуйте `http.Client` и `http.Transport`, настройте таймауты и пул соединений под параллелизм и число хостов. Используйте отдельное тело запроса для каждой отправки поверх общих неизменяемых байтов. Читайте тело ответа до EOF в пределах таймаута и закрывайте его, чтобы HTTP/1.1 мог переиспользовать соединение. Если содержимое не нужно, читайте в `io.Discard`. Учитывайте ошибки чтения.
+- TCP. Reuse a connection and read buffer per worker. Set read and write deadlines. Read according to the protocol, for example with `io.ReadFull` for fixed-length frames. Reconnect if framing is lost. Count completed protocol operations and bytes.
+- HTTP. Share an `http.Client` and `http.Transport`. Set timeouts and size connection pools for the concurrency and host count. Give each request its own body reader over shared immutable bytes. Read the response to EOF within the timeout and close the body so HTTP/1.1 connections can be reused. Drain unused bodies into `io.Discard` and account for read errors.
 
-### Практические настройки
+### Practical settings
 
-- **TCP.** При схеме «запрос — ответ» закрепите соединение за воркером. Для кадров переменной длины сначала читайте заголовок, проверяйте заявленную длину и затем вычитывайте тело в рабочий буфер. Обрабатывайте частичные записи и ошибки, учитывая уже отправленные байты. Повтор всей операции допустим, только если это разрешено сценарием и протоколом. Считайте ошибки подключения, записи и чтения отдельно.
-- **HTTP/1.1.** Для стабильного пула настройте `MaxIdleConnsPerHost` под число соединений, которые стоит сохранять для каждого хоста, и `MaxIdleConns` под общий бюджет. При необходимости ограничьте общее число соединений с одним хостом через `MaxConnsPerHost`. Для HTTP/2 подбирайте параллелизм отдельно, поскольку одно соединение обслуживает несколько потоков.
-- **HTTP-профиль.** Фиксируйте в параметрах прогона версию HTTP, повторное использование соединений, TLS, сжатие и политику редиректов. Измеряйте нагрузку с новыми соединениями отдельным прогоном. Так видно, сколько генератор тратит на установку TCP и TLS и сколько запросов успевает обслужить на прогретом пуле.
-- **Объём трафика.** Указывайте типичный размер запроса и ответа, долю ошибок и байт/с в обоих направлениях. При насыщении сети рост числа воркеров увеличивает число операций в работе и может поднять p99 при том же RPS.
+- **TCP.** For request-response protocols, dedicate a connection to each worker. For variable-length frames, read the header, validate the declared size, and read the payload into the worker buffer. Account for partial writes and bytes already sent. Retry the whole operation only when the scenario and protocol permit it. Count dial, write, and read errors separately.
+- **HTTP/1.1.** Set `MaxIdleConnsPerHost` according to how many connections to retain per host and `MaxIdleConns` according to the overall budget. Use `MaxConnsPerHost` when a hard per-host cap is needed. Tune HTTP/2 concurrency separately because each connection can carry multiple streams.
+- **HTTP profile.** Record the HTTP version, connection reuse, TLS, compression, and redirect policy. Benchmark fresh connections separately to measure TCP and TLS setup costs and compare them with throughput on a warm pool.
+- **Traffic volume.** Record typical request and response sizes, the error rate, and bytes per second in both directions. Once the network saturates, more workers can increase in-flight requests and p99 latency at the same RPS.
 
-## Генерация строк
+## String generation
 
-- Подготовьте постоянные части и повторяемые payload до старта. Для нескольких фрагментов используйте `+`, для готового среза с разделителем — `strings.Join`, для сборки строки в цикле — `strings.Builder` с `Grow` по ожидаемому размеру в байтах.
-- Если получатель принимает байты, собирайте payload через `append` в заранее выделенный `[]byte` воркера. Сбрасывайте длину через `buf[:0]` после завершения потребления. Числа добавляйте через `strconv.AppendInt` и аналогичные функции. Избегайте `fmt.Sprintf`, наращивания строки через `+=` в цикле и цепочек преобразований `string ↔ []byte` в горячем пути.
+- Prepare constants and repeated payloads before the run. Use `+` for a few fragments, `strings.Join` for a slice with a delimiter, and `strings.Builder` with `Grow` for iterative assembly. Estimate capacity in bytes.
+- If the consumer accepts bytes, build payloads with `append` into a preallocated worker-local `[]byte`. Reset its length with `buf[:0]` after consumption. Append numbers with `strconv.AppendInt` and related functions. Keep `fmt.Sprintf`, repeated `+=`, and unnecessary conversions between strings and bytes out of hot paths.
 
-### Буферы и переменные поля
+### Buffers and variable fields
 
-- Держите неизменяемые префиксы, суффиксы и готовые варианты payload в общей памяти. Кодируйте переменные поля непосредственно в буфер, соблюдая экранирование формата. Подбирайте начальную ёмкость по типичным размерам. Для редких крупных сообщений задайте максимальную ёмкость, которую воркер сохраняет между операциями.
-- При синхронной передаче сбрасывайте рабочий буфер после того, как потребитель закончил чтение. Для передачи через канал отдавайте владение буфером получателю и возвращайте его после обработки либо копируйте данные. Учитывайте также повторное чтение тела HTTP-запроса, если клиенту разрешены редиректы или повторы.
-- Для воспроизводимых сценариев задавайте seed каждому воркеру. Прогоняйте бенчмарки отдельно для заранее подготовленных payload и для payload с уникальными значениями, чтобы видеть цену генерации данных.
+- Share immutable prefixes, suffixes, and prepared payload variants. Encode variable fields directly into the buffer using the format's escaping rules. Preallocate for typical sizes and cap the capacity retained by each worker after rare large messages.
+- For synchronous writes, reset the buffer after the consumer finishes reading. When sending through a channel, transfer ownership and return the buffer after processing, or copy the data. Account for HTTP body replays when redirects or retries are enabled.
+- Seed workers for reproducible scenarios. Benchmark prepared payloads separately from payloads with unique values to measure generation costs.
 
-## Что взять из локальных репозиториев
+## Patterns from reference repositories
 
-- **hey** (`requester/requester.go`). Общий HTTP-транспорт и фиксированные воркеры, клонирование запроса с отдельным reader и вычитывание ответа. При настройке темпа учитывайте, что `-q` задаёт QPS на воркер.
-- **boomer** (`_examples/tcp/client.go`, `stats.go`). Долгоживущее TCP-соединение с дедлайнами и отдельная горутина для агрегации метрик с периодическим отчётом. Накладывайте лимит на каждую операцию, если воркер выполняет несколько операций в одном вызове задачи.
-- **pandora** (`core/coreutil/waiter.go`, `core/provider/queue.go`, `core/aggregator/netsample/phout.go`). Ленивое создание и переиспользование таймера, ограниченная очередь готовых payload и буферизованный вывод результатов с периодическим flush. Пул объектов имеет смысл при подтверждённых профилем аллокациях.
-- **jennifer** (`README.md`, `jen/file.go`). Библиотека генерирует Go-код через `Render(io.Writer)`. Если для нагрузки нужны сгенерированные шаблоны, рендерите их один раз при подготовке и переиспользуйте готовый результат.
+- **hey** (`requester/requester.go`). A shared HTTP transport, a fixed worker count, cloned requests with independent readers, and drained response bodies. The `-q` flag sets QPS per worker.
+- **boomer** (`_examples/tcp/client.go`, `stats.go`). Long-lived TCP connections with deadlines and a dedicated goroutine for aggregating and periodically reporting metrics. Pace each operation individually if a task performs several operations.
+- **pandora** (`core/coreutil/waiter.go`, `core/provider/queue.go`, `core/aggregator/netsample/phout.go`). Lazy timer creation and reuse, a bounded queue of prepared payloads, and buffered output with periodic flushing. Only pool objects when profiling identifies measurable allocation overhead.
+- **jennifer** (`README.md`, `jen/file.go`). Generates Go code through `Render(io.Writer)`. If a workload needs the generated templates, render them once during setup and reuse the result.
 
-## Проверка
+## Verification
 
-Замеряйте генерацию отдельно через `go test -bench=. -benchmem` на типовых размерах payload и при рабочем параллелизме. В сквозном тесте после прогрева сравнивайте заданный, фактический и успешный RPS, p99, ошибки, CPU, RSS и нагрузку на сеть. Ищите узкие места CPU и аллокаций через `pprof`.
+Benchmark generation independently with `go test -bench=. -benchmem` using representative payload sizes and production concurrency levels. Warm up before end-to-end testing and compare target, achieved, and successful RPS alongside p99, errors, CPU, RSS, and network load. Use `pprof` to investigate CPU and allocation bottlenecks.
 
-1. В микробенчмарке измеряйте `ns/op`, `B/op`, `allocs/op` и скорость в байтах/с через `b.SetBytes`. Проверьте одиночный и параллельный режимы. В параллельном режиме выделяйте состояние на участника бенчмарка за пределами цикла операций.
-2. В сквозном прогоне фиксируйте версию Go, лимит CPU, размеры payload, протокол и настройки воркеров. Меняйте один параметр за раз и повторяйте прогоны с одинаковым прогревом. Для оценки эффективности полезно сравнить CPU-секунды генератора на миллион успешных операций.
-3. Чтобы оценить потолок самого генератора, используйте простой приёмник и наблюдайте CPU, сеть и очереди с обеих сторон. Если RPS упёрся в приёмник или сетевой канал, сначала снимите это ограничение для замера генератора. Отдельно измеряйте сценарий с реальным сервером.
-4. Снимайте профили на устойчивой ступени нагрузки. При высоком CPU начните с CPU-профиля, при частом GC изучите профиль аллокаций, при простое воркеров проверьте ожидания на каналах и блокировках.
+1. Measure `ns/op`, `B/op`, `allocs/op`, and throughput with `b.SetBytes`. Run serial and parallel benchmarks. Allocate worker state outside the operation loop in parallel benchmarks.
+2. Record the Go version, CPU limits, payload sizes, protocol, and worker settings in end-to-end tests. Change one parameter at a time and repeat with the same warmup. Compare generator CPU seconds per million successful operations.
+3. Measure the generator's ceiling against a simple receiver and observe CPU usage, network load, and queues on both sides. Remove receiver or network bottlenecks when isolating generator capacity. Measure the real backend separately.
+4. Profile under steady load. Start with a CPU profile for high CPU usage, an allocation profile for frequent garbage collection, and blocking profiles when workers spend time waiting on channels or locks.
 
-Материалы проекта по [строкам](../0001-golang-srings.md), [Builder](../0002-golang-strings.md), [предвыделению памяти](../0003-golang-strings.md), [параллелизму](../0004-golang-parrllelism.md) и [профилированию](../0005-golang-performance.md).
+See [benchmark commands and results](../performance.md) for reproducible measurements.
 
-## Примеры кода
+## Code examples
 
-Фрагменты используют Go 1.23+ и стандартную библиотеку. Каждая функция ниже иллюстрирует отдельную часть генератора.
+These examples use Go 1.23 or later and the standard library. Each function illustrates one part of a load generator.
 
-### Воркеры, расчёт параллелизма и завершение
+### Workers, concurrency sizing, and shutdown
 
-Для CPU-нагрузки начните с `runtime.GOMAXPROCS(0)`. Сетевой сценарий начните с `initialWorkers(20_000, 5*time.Millisecond)`. Передайте фабрике `newStep` создание локального буфера, RNG и счётчиков. В ограниченном режиме шаг ждёт задание из очереди, в режиме замера потолка сразу выполняет операцию. Шаг должен учитывать отмену сам, включая ожидание очереди и сетевой ввод-вывод.
+For CPU-bound workloads, start with `runtime.GOMAXPROCS(0)`. For network workloads, start with `initialWorkers(20_000, 5*time.Millisecond)`. Use the `newStep` factory to allocate each worker's buffer, RNG, and counters. A paced step waits for queued work. An unpaced step immediately starts an operation. The step must honor cancellation while waiting for work and during network I/O.
 
 ```go
 func initialWorkers(rps float64, mean time.Duration) int {
@@ -104,11 +104,11 @@ func waitWorkers(done <-chan struct{}, grace time.Duration) error {
 }
 ```
 
-Сначала отмените контекст запуска, затем вызовите `waitWorkers`. Возвращённая ошибка означает, что часть воркеров ещё работает.
+Cancel the run context first, then call `waitWorkers`. A returned error means some workers are still running.
 
-### Заданный RPS, очередь и опоздания
+### Fixed RPS, bounded queues, and lateness
 
-Очередь создаётся через `make(chan time.Time, queueSize)`. Планировщик пропускает просроченные интервалы, поэтому после паузы не отправляет накопившиеся запросы серией. Он один владеет очередью на запись и закрывает её при выходе. Интервал округляется до наносекунд. Для профилей, где это округление существенно, используйте расписание с компенсацией дробной части.
+Create the queue with `make(chan time.Time, queueSize)`. The scheduler skips overdue intervals to avoid replaying a burst after a pause. It owns the write side of the queue and closes it on exit. The interval is rounded to nanoseconds. Use fractional carry when that rounding materially affects the target rate.
 
 ```go
 func schedule(ctx context.Context, jobs chan<- time.Time, interval time.Duration) (missed uint64) {
@@ -128,7 +128,7 @@ func schedule(ctx context.Context, jobs chan<- time.Time, interval time.Duration
 		case <-timer.C:
 		}
 
-		// После паузы пропускаем целые интервалы, сохраняя исходный темп.
+		// Skip whole intervals after a pause while preserving the original cadence.
 		overdue := max(int64(0), int64(time.Since(next)/interval))
 		missed += uint64(overdue)
 		next = next.Add(time.Duration(overdue) * interval)
@@ -169,11 +169,11 @@ func runScheduled(ctx context.Context, jobs <-chan time.Time, maxLag time.Durati
 }
 ```
 
-Вызывайте `runScheduled` в цикле до `false`. Суммируйте пропуски планировщика и воркеров. Глубину очереди `len(jobs)` снимайте периодически. Если профиль допускает всплески, ограничьте число стартов за один проход планировщика.
+Call `runScheduled` in a loop until it returns `false`. Add up missed starts from the scheduler and workers. Sample the queue depth with `len(jobs)`. If bursts are allowed, cap starts per scheduler iteration.
 
-### Локальные метрики, сводка и выборочная трассировка
+### Worker-local metrics, aggregation, and sampled tracing
 
-Воркер записывает результаты в свой экземпляр гистограммы. Раз в пакет он может опубликовать копию массива в ограниченную очередь и обнулить локальный массив только после успешной передачи. При остановке передайте остаток, пока сборщик принимает данные. Отдельные гистограммы нужны для времени в очереди и времени операции.
+Each worker records measurements in its own histogram. At the end of a batch, it can send a copy of the bucket array through a bounded queue and clear the local buckets after a successful send. On shutdown, publish the remaining counts while the collector is still accepting data. Keep separate histograms for queue delay and operation latency.
 
 ```go
 var latencyBounds = [...]time.Duration{
@@ -224,7 +224,7 @@ func (h histogram) p99() (upper time.Duration, found bool) {
 			return bound, true
 		}
 	}
-	return 0, false // p99 выше последней заданной границы
+	return 0, false // p99 exceeds the largest configured bucket boundary.
 }
 
 func traceRequest(req *http.Request, requestID, every uint64, onConn func(bool)) *http.Request {
@@ -238,11 +238,11 @@ func traceRequest(req *http.Request, requestID, every uint64, onConn func(bool))
 }
 ```
 
-В метриках группируйте ошибки по фиксированным типам вроде `dial`, `write`, `read` и `timeout`. Обработчик трассировки должен быть безопасен для конкурентных вызовов.
+Group errors into fixed categories such as `dial`, `write`, `read`, and `timeout`. The trace handler must support concurrent calls.
 
-### TCP-соединение, кадры и дедлайны
+### TCP connections, framing, and deadlines
 
-В примере каждый кадр начинается с длины тела в четырёх байтах big-endian. Воркер хранит сокет и буфер; `dialer.Timeout` задаётся при создании `net.Dialer`. Счётчики байтов учитывают частично выполненные операции. Ошибка закрывает сокет, следующий вызов подключится снова. Отмена во время обмена ограничена заданным дедлайном.
+Each frame starts with a four-byte big-endian payload length. The worker owns its socket and buffer. Set `dialer.Timeout` when creating the `net.Dialer`. Byte counters account for partial operations. A failed operation closes the socket, and the next call reconnects. The configured deadline bounds cancellation latency during the exchange.
 
 ```go
 type tcpWorker struct {
@@ -311,11 +311,11 @@ func (w *tcpWorker) exchange(ctx context.Context, frame []byte,
 }
 ```
 
-Успешная операция засчитывается после чтения полного ответа и проверки результата, если её требует протокол. Для фиксированного кадра достаточно одного `io.ReadFull` на срезе нужной длины. При завершении воркера вызовите `defer worker.close()`.
+Count a successful operation after the full reply has been read and any protocol-specific result has been validated. A fixed-length frame requires only one `io.ReadFull` call with a slice of the right size. Use `defer worker.close()` when starting the worker.
 
-### HTTP-транспорт, тела запросов и объём трафика
+### HTTP transport, request bodies, and traffic accounting
 
-Один клиент на прогон. `preferHTTP2` разрешает HTTP/2 при согласовании по TLS. Фактический протокол берите из `resp.Proto`. Вызывайте `client.CloseIdleConnections()` после завершения воркеров. Параметр `keepAlive` используйте для отдельных прогонов с прогретыми и новыми соединениями.
+Share one client per run. `preferHTTP2` enables HTTP/2 negotiation over TLS. Read the negotiated version from `resp.Proto`. Call `client.CloseIdleConnections()` after the workers finish. Use `keepAlive` to benchmark warm and fresh connections separately.
 
 ```go
 func httpClient(perHost, totalIdle int, preferHTTP2, keepAlive, compress bool) *http.Client {
@@ -357,9 +357,9 @@ func sendHTTP(ctx context.Context, client *http.Client, target string, payload [
 }
 ```
 
-`bytes.NewReader` даёт отдельную позицию чтения на запрос. Клиент может повторно открыть тело через `GetBody`, поэтому общий payload должен оставаться неизменяемым. `len(payload)` — размер тела запроса, `bodyBytes` — прочитанный размер тела ответа. При автоматической распаковке он относится к распакованным данным. Для скорости трафика на сетевом интерфейсе используйте дельты интерфейсных счётчиков.
+`bytes.NewReader` gives each request an independent position. The client can recreate the body through `GetBody`, so shared payload bytes must remain immutable. `len(payload)` is the request body size. `bodyBytes` is the response body size as read, after decompression if automatic decompression is enabled. Measure wire throughput using network interface counter deltas.
 
-### Сборка строк, кодирование и владение буфером
+### String assembly, encoding, and buffer ownership
 
 ```go
 func shortLine(key, value string) string {
@@ -423,14 +423,14 @@ func workerRand(seed int64, workerID int) *rand.Rand {
 }
 ```
 
-`encodeMetric` принимает UTF-8-значение метки и экранирует его для текстового формата Prometheus. Для синхронной записи сбрасывайте буфер после возврата `Write`. После успешного `enqueueCopy` воркер может сразу использовать свой буфер, потому что получатель владеет копией. Для транспорта без копирования передавайте сам буфер и возвращайте его через отдельную ограниченную очередь после завершения потребления.
+`encodeMetric` accepts a UTF-8 label value and escapes it for the Prometheus text format. For a synchronous consumer, reset the buffer after `Write` returns. After a successful `enqueueCopy`, the worker can reuse its buffer because the receiver owns a copy. For a zero-copy transfer, send ownership of the buffer and return it through a bounded queue after consumption.
 
-### Применение приёмов из локальных репозиториев
+### Applying patterns from the reference repositories
 
-- **hey.** Используйте `httpClient` и `sendHTTP` из примера выше. Если лимит задаётся на воркер, распределите общий лимит через `totalRPS / float64(workers)`. Для общего профиля используйте одну очередь `schedule`.
-- **boomer.** Переиспользуйте `tcpWorker` внутри долгоживущего воркера. Для лимита на операцию вызывайте `runScheduled` перед каждым обменом; его `fire` делает один `exchange`. Метрики сводите через `histogram.merge`.
-- **pandora.** Используйте ограниченную очередь и таймер из `schedule`. Пример ниже выводит агрегированные строки с периодическим flush; завершите работу строк закрытием канала после публикации последней сводки.
-- **jennifer.** Для экземпляра `file` вызовите `preparePayload(file.Render)`. Полученный срез можно разделять между воркерами при условии его неизменяемости.
+- **hey.** Use `httpClient` and `sendHTTP` from the earlier example. If the limiter is per worker, divide the total rate by the worker count with `totalRPS / float64(workers)`. Use a single `schedule` queue for a global profile.
+- **boomer.** Reuse a `tcpWorker` within a long-lived worker. To pace individual operations, call `runScheduled` before each exchange and have its `fire` callback perform one `exchange`. Aggregate metrics with `histogram.merge`.
+- **pandora.** Use the bounded queue and timer from `schedule`. The following example flushes aggregated rows periodically. Finish output by closing the channel after publishing the final aggregate.
+- **jennifer.** Call `preparePayload(file.Render)` on a file instance. Share the returned slice between workers as immutable data.
 
 ```go
 func writeReports(dst io.Writer, rows <-chan string, interval time.Duration) error {
@@ -463,7 +463,7 @@ func preparePayload(render func(io.Writer) error) ([]byte, error) {
 }
 ```
 
-Для передачи payload без копирования можно взять `*bytes.Buffer` из пула, передать его через ограниченный канал и вернуть после обработки. Используйте этот вариант, когда профиль показывает заметные аллокации на стыке воркеров. После успешной отправки буфер возвращает получатель, после отмены ожидания — отправитель.
+To transfer a payload without copying, get a `*bytes.Buffer` from a pool, pass it through a bounded channel, and return it after processing. Consider this when profiling shows significant allocations at worker boundaries. The receiver returns the buffer after a successful send, and the sender returns it if the wait is canceled.
 
 ```go
 var payloadPool = sync.Pool{
@@ -488,9 +488,9 @@ func enqueueOwned(ctx context.Context, out chan<- *bytes.Buffer, buf *bytes.Buff
 }
 ```
 
-### Бенчмарки, контрольный приёмник и профили
+### Benchmarks, reference receiver, and profiles
 
-В микробенчмарке заранее подготовленный payload сравнивается с генерацией payload того же размера. Уникальные идентификаторы раздаются диапазонами: общая атомарная операция приходится на пакет. `bytes.Buffer` представляет потребителя, который копирует данные в свой буфер.
+This microbenchmark compares prepared payloads with generated payloads of the same size. Workers reserve ranges of unique IDs, so each batch incurs one shared atomic operation. A `bytes.Buffer` models a consumer that copies data into its own buffer.
 
 ```go
 func BenchmarkPayload(b *testing.B) {
@@ -556,9 +556,9 @@ go test -run='^$' -bench=BenchmarkPayload -memprofile=/tmp/generator-mem.pprof -
 go tool pprof -top -alloc_space /tmp/generator-bench.test /tmp/generator-mem.pprof
 ```
 
-Для сквозного теста зарегистрируйте `discardHTTP` на отдельном приёмнике с сетевыми дедлайнами. После прогрева за один интервал снимайте дельты CPU-времени, сетевых байтов и счётчиков запросов. Прогоняйте тот же профиль на реальном сервере и сохраняйте параметры вместе с результатом.
+For an end-to-end test, register `discardHTTP` on a separate receiver with network deadlines. After warming up, capture changes in CPU time, network bytes, and request counters over the same interval. Run the same profile against the real server and save the settings with the results.
 
-Если сквозной тест оформлен как Go-бенчмарк, снимите профиль блокировок отдельным прогоном:
+If the end-to-end test runs as a Go benchmark, capture blocking data in a separate run.
 
 ```sh
 go test -run='^$' -bench='^BenchmarkEndToEnd$' -benchtime=10s -blockprofile=/tmp/generator-block.pprof -o /tmp/generator-e2e.test

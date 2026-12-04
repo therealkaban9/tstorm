@@ -1,2 +1,7 @@
 /bin/
 /dist/
+
+# Local planning documents
+/plan.md
+/tstorm-agent-plan.md
+/tsstorm-agent-plan.md
