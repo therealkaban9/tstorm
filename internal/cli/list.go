@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"tstorm/internal/profile"
+	"tstorm/internal/telemetry/logs"
 )
 
 func newListCommands() *cobra.Command {
@@ -25,5 +26,17 @@ func newListCommands() *cobra.Command {
 			return nil
 		},
 	})
+	group.AddCommand(&cobra.Command{
+		Use: "log-styles", Short: "List implemented log body styles", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			for _, name := range logs.StyleNames() {
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), name); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	})
+
 	return group
 }

@@ -51,6 +51,7 @@ type Result struct {
 }
 
 type localPlan struct {
+	styles        logs.Styles
 	scheduler     scheduler.Settings
 	profile       scheduler.LoadProfile
 	queueRecords  int
@@ -80,10 +81,9 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, fmt.Errorf("log exporter and report must use different files")
 	}
 	g := cfg.Generators[p.Generator]
-	if len(g.Styles) > 1 || (len(g.Styles) == 1 && (g.Styles[0].Name != "json" || g.Styles[0].Weight <= 0)) ||
-		len(g.Severity) > 0 || g.MessageSize != (config.MessageSize{}) || g.Stacktrace != (config.Stacktrace{}) ||
+	if len(g.Severity) > 0 || g.MessageSize != (config.MessageSize{}) || g.Stacktrace != (config.Stacktrace{}) ||
 		g.Attributes != (config.Attributes{}) || g.Multiline != (config.Multiline{}) {
-		return localPlan{}, fmt.Errorf("local logs run supports the default JSON style and message options")
+		return localPlan{}, fmt.Errorf("local logs run supports the default severity and message size options")
 	}
 	if cfg.Observability.Metrics.Enabled || cfg.Observability.Health.Enabled || cfg.Observability.Pprof.Enabled {
 		return localPlan{}, fmt.Errorf("local logs run does not yet expose observability servers")
@@ -91,6 +91,15 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 	if cfg.Runtime.GOMAXPROCS != 0 || cfg.Transport.Retry.Enabled {
 		return localPlan{}, fmt.Errorf("local logs run does not support process CPU overrides or retries")
 	}
+	weights := make([]logs.StyleWeight, 0, len(g.Styles))
+	for _, style := range g.Styles {
+		weights = append(weights, logs.StyleWeight{Name: style.Name, Weight: style.Weight})
+	}
+	styles, err := logs.NewStyles(weights)
+	if err != nil {
+		return localPlan{}, err
+	}
+
 	profiles, err := config.BuildProfiles(cfg)
 	if err != nil {
 		return localPlan{}, err
@@ -120,6 +129,7 @@ func makePlan(cfg config.Scenario) (localPlan, error) {
 		return localPlan{}, fmt.Errorf("worker buffers exceed the configured memory budget")
 	}
 	return localPlan{
+		styles: styles,
 		scheduler: scheduler.Settings{
 			Duration: cfg.Runtime.Duration, Resolution: min(cfg.Scheduler.Resolution, p.Batch.FlushInterval),
 			MaxCatchup: min(cfg.Scheduler.MaxCatchupBurst, queueRecords),
@@ -202,7 +212,7 @@ func RunLogs(ctx context.Context, cfg config.Scenario, stdout io.Writer) (result
 	handlers := make([]engine.Handler[scheduler.Batch], plan.workers)
 	for i := range workers {
 		workers[i] = logWorker{
-			service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
+			styles: plan.styles, service: cfg.Metadata.Name, seed: uint64(cfg.Runtime.Seed), maxItems: plan.pipeline.Batch.MaxItems,
 			maxBytes: plan.maxBatchBytes, interval: plan.pipeline.Batch.FlushInterval, send: send,
 		}
 		handlers[i] = workers[i].process
@@ -264,6 +274,8 @@ func localSink(spec config.Exporter, stdout io.Writer) (engine.EncodedSink, erro
 }
 
 type logWorker struct {
+	styles                              logs.Styles
+	body                                []byte
 	service                             string
 	seed                                uint64
 	maxItems, maxBytes                  int
@@ -288,6 +300,10 @@ func (w *logWorker) process(ctx context.Context, job scheduler.Batch) error {
 			Timestamp: job.Timestamp, Level: "INFO", Service: w.service,
 			Message:  messages[(sequence^w.seed)%uint64(len(messages))],
 			Sequence: sequence, HasSequence: true,
+		}
+		if style := w.styles.Select(w.seed, sequence); style != "json" {
+			w.body = logs.AppendBody(w.body[:0], style, record)
+			record.Message = string(w.body)
 		}
 		previous := len(w.buffer)
 		data, err := logs.AppendNDJSON(w.buffer, record, w.maxBytes-1)
