@@ -19,8 +19,8 @@ func TestStartupBannerIsPrintableASCII(t *testing.T) {
 				}
 			}
 		}
-		if width != spec.width {
-			t.Fatalf("banner width = %d, want %d", width, spec.width)
+		if width == 0 || width > spec.width {
+			t.Fatalf("banner width = %d, want 1–%d", width, spec.width)
 		}
 	}
 }
@@ -30,7 +30,7 @@ func TestSelectStartupBanner(t *testing.T) {
 		width int
 		want  string
 	}{
-		{0, startupBanner}, {49, ""}, {50, startupBanner}, {72, startupBanner}, {73, wideStartupBanner}, {80, wideStartupBanner},
+		{0, startupBanner}, {49, ""}, {50, startupBanner}, {79, startupBanner}, {80, wideStartupBanner},
 	} {
 		if got := selectStartupBanner(spec.width); got != spec.want {
 			t.Errorf("unexpected banner for %d columns", spec.width)

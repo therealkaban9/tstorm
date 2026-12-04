@@ -12,7 +12,7 @@ import (
 
 const (
 	bannerWidth     = 50
-	wideBannerWidth = 73
+	wideBannerWidth = 80
 )
 
 //go:embed art/splash.txt
