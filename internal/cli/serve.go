@@ -19,6 +19,7 @@ func newServeCommands(f *configFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			showBanner(cmd, cfg.Observability.Logging.Format)
 			return localrun.ServePrometheus(cmd.Context(), cfg, address, refresh)
 		},
 	}

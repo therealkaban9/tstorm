@@ -54,6 +54,7 @@ func withRunServices(cmd *cobra.Command, cfg config.Scenario, run func(*cobra.Co
 		cmd.SetContext(registry.Attach(parent))
 		defer cmd.SetContext(parent)
 	}
+	showBanner(cmd, cfg.Observability.Logging.Format)
 	var level slog.Level
 	if err := level.UnmarshalText([]byte(cfg.Observability.Logging.Level)); err != nil {
 		return nil, err

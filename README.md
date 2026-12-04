@@ -1,3 +1,5 @@
+<img src="docs/assets/tstorm-icon.png" alt="tstorm pixel tornado" width="128">
+
 # tstorm
 
 A Go load generator for observability pipelines. Generate synthetic metrics, logs, and traces with bounded concurrency, configurable load profiles, and Prometheus self-metrics.
@@ -10,6 +12,8 @@ make build
 ```
 
 The example sends synthetic logs to a local discard sink and reports the result on stderr.
+
+The mascot appears on interactive help and workload startup. Set `--no-banner` or `TSTORM_NO_BANNER=1` to hide it. JSON logs and redirected stderr stay banner-free.
 
 ## Documentation
 

@@ -37,6 +37,18 @@ func Run(ctx context.Context, args []string, out, stderr io.Writer, build BuildI
 	root.SetErr(stderr)
 	var options configFlags
 	options.bind(root.PersistentFlags())
+	root.PersistentFlags().Bool("no-banner", noBannerByDefault(), "Hide startup artwork")
+	defaultHelp := root.HelpFunc()
+	root.SetHelpFunc(func(cmd *cobra.Command, arguments []string) {
+		if cmd == root {
+			format := options.logFormat
+			if !root.PersistentFlags().Changed("log-format") {
+				format = os.Getenv("TSTORM_LOG_FORMAT")
+			}
+			showBanner(cmd, format)
+		}
+		defaultHelp(cmd, arguments)
+	})
 	root.AddCommand(newConfigCommands(&options), newInspectCommands(&options), newListCommands(), newRunCommands(&options), newServeCommands(&options), newBenchmarkCommands(&options))
 	root.SetVersionTemplate("{{.Name}} {{.Version}}\n")
 	root.AddCommand(&cobra.Command{
