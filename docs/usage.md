@@ -183,10 +183,11 @@ Pass an image and an output directory as optional positional arguments. The defa
 
 ### Compare facial detail
 
-With Python 3 and Pillow installed, run the face comparison script. It renders the full mascot at 100×50 and 160×80 cells, and the original face crop at up to 74×30 cells with and without a contrast boost. The 160×80 version keeps roughly the same character density across the face as the crop. Each directory contains plain ASCII, detailed ASCII, Braille, and color samples. Chafa's ASCII sample uses no dithering.
+With Python 3 and Pillow installed, run the face comparison script. It renders the full mascot at 80×40, 100×50, and 160×80 cells, and the original face crop at up to 74×30 cells with and without a contrast boost. The 160×80 version keeps roughly the same character density across the face as the crop. Each directory contains plain ASCII, detailed ASCII, Braille, and color samples. Chafa's ASCII sample uses no dithering.
 
 ```sh
 ./scripts/compare-banner-face.sh
+cat bin/banner-face/full-compact/chafa-ascii.txt
 cat bin/banner-face/full/chafa-ascii.txt
 less -S bin/banner-face/full-detail/chafa-ascii.txt
 cat bin/banner-face/face/chafa-ascii.txt

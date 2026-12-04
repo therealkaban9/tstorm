@@ -34,6 +34,7 @@ contrast.putalpha(face.getchannel("A"))
 contrast.save(output / "face-contrast.png")
 PY
 
+BANNER_SIZE=80x40 "$root/scripts/render-banner-examples.sh" "$image" "$output/full-compact"
 BANNER_SIZE=100x50 "$root/scripts/render-banner-examples.sh" "$image" "$output/full"
 BANNER_SIZE=160x80 "$root/scripts/render-banner-examples.sh" "$image" "$output/full-detail"
 BANNER_SIZE=74x30 "$root/scripts/render-banner-examples.sh" "$output/face.png" "$output/face"
