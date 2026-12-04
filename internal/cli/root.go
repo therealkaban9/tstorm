@@ -50,6 +50,7 @@ func Run(ctx context.Context, args []string, out, stderr io.Writer, build BuildI
 		defaultHelp(cmd, arguments)
 	})
 	root.AddCommand(newConfigCommands(&options), newInspectCommands(&options), newListCommands(), newRunCommands(&options), newServeCommands(&options), newBenchmarkCommands(&options))
+	root.AddCommand(newReadCommand())
 	root.SetVersionTemplate("{{.Name}} {{.Version}}\n")
 	root.AddCommand(&cobra.Command{
 		Use:   "version",

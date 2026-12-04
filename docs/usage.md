@@ -15,6 +15,10 @@ make build
 
 Settings resolve in this order: explicit flags, `TSTORM_*` environment variables, YAML, then defaults. YAML can reference environment variables with `${NAME}`. Set exporter credentials through `auth.token_env`. `config render` redacts resolved tokens and endpoint query parameters. YAML anchors are supported within loader limits. Merge keys are unsupported. Run `make schema` to regenerate the [JSON Schema](../schemas/config.v1.schema.json).
 
+## Read load
+
+Use [`tstorm read`](read-load.md) to query metrics, logs and traces at a target HTTP requests per second.
+
 ## Logs
 
 ```sh
