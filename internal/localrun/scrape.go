@@ -16,12 +16,14 @@ import (
 )
 
 type scrapePlan struct {
-	families []metrics.FamilySnapshot
-	profile  scheduler.Integrator
-	counter  metrics.Counter
-	gauge    metrics.Gauge
-	series   uint64
-	limit    int64
+	families  []metrics.FamilySnapshot
+	profile   scheduler.Integrator
+	counter   metrics.Counter
+	gauge     metrics.Gauge
+	histogram metrics.Histogram
+	summary   metrics.Summary
+	series    uint64
+	limit     int64
 }
 
 func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
@@ -39,7 +41,7 @@ func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
 		cfg.Report.Enabled || cfg.Runtime.GOMAXPROCS != 0 {
 		return scrapePlan{}, fmt.Errorf("serve prometheus supports the synthetic scrape endpoint only")
 	}
-	plan, err := makeScalarCatalog(cfg, p)
+	plan, err := makeMetricCatalog(cfg, p, true)
 	if err != nil {
 		return scrapePlan{}, err
 	}
@@ -56,9 +58,13 @@ func makeScrapePlan(cfg config.Scenario) (scrapePlan, error) {
 }
 
 func makeScalarCatalog(cfg config.Scenario, p config.Pipeline) (scrapePlan, error) {
+	return makeMetricCatalog(cfg, p, false)
+}
+
+func makeMetricCatalog(cfg config.Scenario, p config.Pipeline, allowComposite bool) (scrapePlan, error) {
 	g := cfg.Generators[p.Generator]
 	if len(g.Presets) != 0 || len(g.Labels) != 0 || g.Cardinality.ChurnPerSecond != 0 || g.ExemplarRatio != 0 {
-		return scrapePlan{}, fmt.Errorf("scalar metrics mode supports a fixed scalar series catalog")
+		return scrapePlan{}, fmt.Errorf("metrics mode supports a fixed series catalog")
 	}
 	series := g.Cardinality.ActiveSeries
 	if series == 0 {
@@ -75,20 +81,61 @@ func makeScalarCatalog(cfg config.Scenario, p config.Pipeline) (scrapePlan, erro
 	if int64(series) > mem/512 || int64(series) > limit/64 {
 		return scrapePlan{}, fmt.Errorf("scrape catalog exceeds configured memory or payload budget")
 	}
-	counterWeight, gaugeWeight := 1.0, 1.0
+	type metricFamilySpec struct {
+		family metrics.Family
+		width  int
+		weight float64
+		count  int
+	}
+	specs := []metricFamilySpec{
+		{family: metrics.Family{Name: "synthetic_requests_total", Kind: metrics.CounterKind, Help: "Synthetic requests"}, width: 1, weight: 1},
+		{family: metrics.Family{Name: "synthetic_queue_depth", Kind: metrics.GaugeKind, Help: "Synthetic queue depth"}, width: 1, weight: 1},
+	}
+	bounds := []float64{0.005, 0.01, 0.025, 0.1, 0.5}
+	quantiles := []float64{0.5, 0.9, 0.99}
+	if allowComposite {
+		specs = append(specs,
+			metricFamilySpec{family: metrics.Family{Name: "synthetic_request_duration_seconds", Kind: metrics.HistogramKind, Help: "Synthetic request duration", Unit: "seconds"}, width: len(bounds) + 3},
+			metricFamilySpec{family: metrics.Family{Name: "synthetic_processing_duration_seconds", Kind: metrics.SummaryKind, Help: "Synthetic processing duration", Unit: "seconds"}, width: len(quantiles) + 2},
+		)
+	}
 	if len(g.MetricTypes) > 0 {
-		counterWeight, gaugeWeight = g.MetricTypes["counter"], g.MetricTypes["gauge"]
-		for kind := range g.MetricTypes {
-			if kind != "counter" && kind != "gauge" {
-				return scrapePlan{}, fmt.Errorf("scalar metrics mode supports counter and gauge series")
+		known := 0
+		for i := range specs {
+			weight, exists := g.MetricTypes[string(specs[i].family.Kind)]
+			specs[i].weight = weight
+			if exists {
+				known++
+			}
+			if weight < 0 || math.IsNaN(weight) || math.IsInf(weight, 0) {
+				return scrapePlan{}, fmt.Errorf("invalid %s metric weight", specs[i].family.Kind)
 			}
 		}
+		if known != len(g.MetricTypes) {
+			return scrapePlan{}, fmt.Errorf("unsupported metric type in selected export mode")
+		}
 	}
-	total := counterWeight + gaugeWeight
-	if !(counterWeight >= 0 && gaugeWeight >= 0 && total > 0 && !math.IsInf(total, 0)) {
-		return scrapePlan{}, fmt.Errorf("invalid scalar metric weights")
+	var total float64
+	for _, spec := range specs {
+		total += spec.weight
 	}
-	counters := int(math.Round(float64(series) * (counterWeight / total)))
+	if total <= 0 || math.IsInf(total, 0) {
+		return scrapePlan{}, fmt.Errorf("combined metric weight must be positive and finite")
+	}
+	var cumulative float64
+	var assigned int
+	var expanded int64
+	for i := range specs {
+		cumulative += specs[i].weight
+		next := int(math.Round(float64(series) * (cumulative / total)))
+		count := next - assigned
+		specs[i].count = count
+		assigned = next
+		expanded += int64(count) * int64(specs[i].width)
+	}
+	if expanded > mem/512 || expanded > limit/64 {
+		return scrapePlan{}, fmt.Errorf("scrape catalog exceeds configured memory or payload budget")
+	}
 
 	counter, err := metrics.NewCounter(1, 0)
 	if err != nil {
@@ -99,13 +146,21 @@ func makeScalarCatalog(cfg config.Scenario, p config.Pipeline) (scrapePlan, erro
 		return scrapePlan{}, err
 	}
 	plan := scrapePlan{counter: counter, gauge: gauge, series: uint64(series), limit: limit}
-	for _, spec := range []struct {
-		family metrics.Family
-		count  int
-	}{
-		{metrics.Family{Name: "synthetic_requests_total", Kind: metrics.CounterKind, Help: "Synthetic requests"}, counters},
-		{metrics.Family{Name: "synthetic_queue_depth", Kind: metrics.GaugeKind, Help: "Synthetic queue depth"}, series - counters},
-	} {
+	if allowComposite && (specs[2].count > 0 || specs[3].count > 0) {
+		observations, err := metrics.NewObservations([]float64{0.002, 0.004, 0.012, 0.018, 0.050, 0.270, 0.600})
+		if err != nil {
+			return scrapePlan{}, err
+		}
+		plan.histogram, err = metrics.NewHistogram(observations, bounds)
+		if err != nil {
+			return scrapePlan{}, err
+		}
+		plan.summary, err = metrics.NewSummary(observations, quantiles)
+		if err != nil {
+			return scrapePlan{}, err
+		}
+	}
+	for _, spec := range specs {
 		if spec.count == 0 {
 			continue
 		}
@@ -131,10 +186,17 @@ func (p scrapePlan) publish(handler *metrics.ScrapeHandler, updates uint64) erro
 				ordinal++
 			}
 			point := &family.Points[i]
-			if family.Family.Kind == metrics.CounterKind {
+			switch family.Family.Kind {
+			case metrics.CounterKind:
 				point.Value = p.counter.Value(ordinal)
-			} else {
+			case metrics.GaugeKind:
 				point.Value = p.gauge.Value(index + ordinal*p.series)
+			case metrics.HistogramKind:
+				point.Count = ordinal
+				point.Buckets, point.Sum = p.histogram.Snapshot(point.Buckets[:0], ordinal)
+			case metrics.SummaryKind:
+				point.Count = ordinal
+				point.Quantiles, point.Sum = p.summary.Snapshot(point.Quantiles[:0], ordinal)
 			}
 			index++
 		}

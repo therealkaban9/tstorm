@@ -65,7 +65,9 @@ YAML anchors поддерживаются в пределах лимитов з�
 curl -fsS http://127.0.0.1:9091/metrics
 ```
 
-Команда поддерживает фиксированный набор counter и gauge series. Снимки
+Команда поддерживает фиксированный каталог counter, gauge, classic histogram
+и summary. Веса `metric_types` распределяют логические серии. Один update
+histogram или summary публикует связанную группу серий. Снимки
 обновляются по профилю нагрузки с интервалом `--refresh` независимо от частоты
 scrape. Формат Prometheus Text 0.0.4 или OpenMetrics 1.0 выбирается заголовком
 `Accept`.

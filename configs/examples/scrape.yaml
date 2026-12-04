@@ -10,7 +10,7 @@ generators:
   metrics:
     type: prometheus
     cardinality: {active_series: 20}
-    metric_types: {counter: 50, gauge: 50}
+    metric_types: {counter: 35, gauge: 35, histogram: 15, summary: 15}
 exporters:
   scrape: {type: scrape}
 pipelines:

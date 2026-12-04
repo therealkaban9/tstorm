@@ -45,5 +45,11 @@ func TestScrapeSnapshotsFollowUpdates(t *testing.T) {
 			!strings.HasSuffix(response.Body.String(), "# EOF\n") {
 			t.Fatalf("updates=%d response=%d %s", tc.updates, response.Code, response.Body)
 		}
+		for _, name := range []string{"synthetic_request_duration_seconds_count", "synthetic_processing_duration_seconds_count"} {
+			want := strings.Replace(tc.want, "synthetic_requests_total", name, 1)
+			if !strings.Contains(response.Body.String(), want) {
+				t.Fatalf("updates=%d missing %q in %s", tc.updates, want, response.Body)
+			}
+		}
 	}
 }

@@ -33,22 +33,22 @@ func TestPrometheusStoresBothScrapeFormats(t *testing.T) {
 		t.Run(job, func(t *testing.T) {
 			tick := time.NewTicker(200 * time.Millisecond)
 			defer tick.Stop()
-			expression := fmt.Sprintf(`synthetic_requests_total{job=%q,series="0"}`, job)
-			var last error
-			for {
-				value, err := queryValue(ctx, client, *endpoint, expression)
-				if err == nil && value > 0 {
-					return
-				}
-				if err != nil {
-					last = err
-				} else {
-					last = fmt.Errorf("stored value = %v, want positive", value)
-				}
-				select {
-				case <-ctx.Done():
-					t.Fatalf("Prometheus did not store %s: %v", expression, last)
-				case <-tick.C:
+			for _, metric := range []string{
+				"synthetic_requests_total",
+				"synthetic_request_duration_seconds_count",
+				"synthetic_processing_duration_seconds_count",
+			} {
+				expression := fmt.Sprintf(`%s{job=%q,series="0"}`, metric, job)
+				for {
+					value, err := queryValue(ctx, client, *endpoint, expression)
+					if err == nil && value > 0 {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatalf("Prometheus did not store %s: value=%v error=%v", expression, value, err)
+					case <-tick.C:
+					}
 				}
 			}
 		})
