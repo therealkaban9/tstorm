@@ -15,13 +15,14 @@ import (
 )
 
 type configFlags struct {
-	path            string
-	duration        time.Duration
-	shutdownTimeout time.Duration
-	seed            int64
-	workers         int
-	logLevel        string
-	logFormat       string
+	path               string
+	duration           time.Duration
+	shutdownTimeout    time.Duration
+	seed               int64
+	workers            int
+	logLevel           string
+	logFormat          string
+	effectiveLogFormat string
 }
 
 func (f *configFlags) bind(flags *pflag.FlagSet) {
@@ -61,6 +62,7 @@ func (f *configFlags) load(cmd *cobra.Command) (config.Scenario, error) {
 	if err != nil {
 		return config.Scenario{}, err
 	}
+	f.effectiveLogFormat = cfg.Observability.Logging.Format
 	return cfg, config.Validate(cfg)
 }
 

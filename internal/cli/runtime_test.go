@@ -69,15 +69,21 @@ func TestTraceThresholdControlsExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := strings.Replace(string(input), "runtime:\n", "runtime:\n  trace_checks: {min_generated_traces_per_second: 999999}\n", 1)
+	s += "\nobservability: {logging: {format: json, level: info}}\n"
 	path := filepath.Join(t.TempDir(), "threshold.yaml")
 	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
-	args := []string{"run", "traces", "--config", path, "--duration", "80ms", "--log-format", "json"}
+	args := []string{"run", "traces", "--config", path, "--duration", "80ms"}
 	if code := Run(t.Context(), args, &out, &stderr, BuildInfo{}); code != 1 ||
 		!strings.Contains(stderr.String(), "below 999999") ||
 		!strings.Contains(stderr.String(), `"outcome":"failed"`) {
 		t.Fatalf("exit=%d stderr=%s", code, &stderr)
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(stderr.String()), "\n") {
+		if !json.Valid([]byte(line)) {
+			t.Fatalf("configuration requested JSON stderr, got %q", line)
+		}
 	}
 }

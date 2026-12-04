@@ -53,7 +53,10 @@ func Run(ctx context.Context, args []string, out, stderr io.Writer, build BuildI
 		// The command's failure still determines its exit code if stderr is unavailable.
 		format := options.logFormat
 		if !root.PersistentFlags().Changed("log-format") {
-			format = os.Getenv("TSTORM_LOG_FORMAT")
+			format = options.effectiveLogFormat
+			if format == "" {
+				format = os.Getenv("TSTORM_LOG_FORMAT")
+			}
 		}
 		if format == "json" {
 			slog.New(slog.NewJSONHandler(stderr, nil)).Error("command failed", "error", err.Error())
